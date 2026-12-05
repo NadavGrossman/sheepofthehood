@@ -1,12 +1,14 @@
 // Everything outside a night: welcome, home, settings, joining by invite, and one group's page.
-import { $, h, fail, money, signed, tone, face, missing, page, forget, db, user, profile, groups, params, nightId, signIn, askSheep, shareLink } from './lib.js';
+import { $, h, fail, money, signed, tone, face, missing, page, forget, tabs, swipeRow, db, user, profile, groups, params, nightId, signIn, askSheep, shareLink } from './lib.js';
 import { avatar } from './avatars.js';
 import { stats } from './stats.js';
 import { net } from './settle.js';
 
 const groupId = params.get('g'), code = params.get('join');
 
-if (!nightId) {
+// Night invites from before the spectator view pointed here; send them on to the night.
+if (code && params.get('to')) location.replace(`?n=${params.get('to')}&join=${code}`);
+else if (!nightId) {
   if (!user) openWelcome();
   else if (code) join();
   else if (groupId) openGroup();
@@ -22,12 +24,10 @@ function openWelcome() {
 }
 
 async function join() {
-  // An invite sent from a night carries that night: the newcomer is seated and lands at the table.
-  const to = params.get('to');
-  const { data, error } = await (to ? db.rpc('join_night', { p_code: code, p_night: to }) : db.rpc('join_group', { p_code: code }));
+  const { data, error } = await db.rpc('join_group', { p_code: code });
   if (error) return missing();
   forget();
-  location.replace(to ? '?n=' + to : '?g=' + data);
+  location.replace('?g=' + data);
 }
 
 // Members' seats in closed nights, as far as this user may see them; `narrow` picks one group or one player.
@@ -72,25 +72,28 @@ function chart(el, values) {
 async function openHome() {
   $('meCard').append(face(profile.avatar, 'w-14'), h('b', { dir: 'auto', className: 'truncate text-2xl font-black text-neutral' }, profile.name));
   $('addGroup').onclick = () => $('groupDlg').showModal();
+  $('addGroup').classList.toggle('btn-accent', !groups.length);
   $('newGroup').onsubmit = async (e) => {
     e.preventDefault();
     const { data, error } = await db.rpc('create_group', { p_name: e.target.name.value.trim() });
     if (!fail(error)) return;
     forget();
-    location.search = '?g=' + data;
+    location.href = '?g=' + data;
   };
   const seats = (await closedSeats((q) => q.eq('user_id', user.id))).sort((a, b) => a.nights.created_at.localeCompare(b.nights.created_at));
+  // Each group is its own card with an arrow, so it reads as the next thing to tap.
   $('groups').replaceChildren(...(groups.length
     ? groups.map((g) => {
         const total = stats(seats.filter((r) => r.nights.group_id === g.id))[0]?.total ?? 0;
-        return h('li', {}, h('a', { className: 'flex items-center gap-2 py-3', href: '?g=' + g.id },
-          h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, g.name), money(signed(total), 'font-bold ' + tone(total))));
+        return h('li', {}, h('a', { className: 'flex items-center gap-3 p-4 bg-base-100 rounded-box shadow-xl', href: '?g=' + g.id },
+          h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate text-lg' }, g.name), money(signed(total), 'font-bold ' + tone(total)),
+          h('span', { className: 'text-2xl leading-none opacity-50', ariaHidden: 'true' }, '‹')));
       })
-    : [h('li', { className: 'py-3 opacity-70' }, 'עוד אין קבוצות.')]));
+    : [h('li', { className: 'text-center text-neutral/70 py-3' }, 'עוד אין קבוצות.')]));
+  tabs($('me'));
   $('me').hidden = false;
   const [s] = stats(seats);
-  if (!s) return;
-  $('myStats').hidden = false;
+  if (!s) return $('myChart').replaceChildren(h('p', { className: 'opacity-70' }, 'אין נתונים.'));
   $('myTotal').textContent = signed(s.total);
   $('myTotal').className = tone(s.total);
   chart($('myChart'), seats.map((r) => net(r, r.nights.hand_value)));
@@ -99,7 +102,7 @@ async function openHome() {
 }
 
 function openSettings() {
-  page('הגדרות', './');
+  page('הגדרות');
   $('settings').hidden = false;
   $('myFace').append(face(profile.avatar, 'w-24'));
   $('myName').textContent = profile.name;
@@ -121,26 +124,30 @@ async function openGroup() {
   if (!group.data) return missing();
   const g = group.data, admin = members.data.some((m) => m.user_id === user.id && m.is_admin);
   $('group').hidden = $('inviteBtn').hidden = false;
-  page(g.name, './');
+  page(g.name);
 
-  const tab = (name) => {
-    for (const t of $('tabs').children) { const on = t.dataset.tab === name; t.classList.toggle('tab-active', on); t.ariaSelected = on; }
-    for (const p of document.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== name;
-    history.replaceState(null, '', '#' + name);
-  };
-  $('tabs').onclick = (e) => e.target.dataset.tab && tab(e.target.dataset.tab);
-  const asked = location.hash.slice(1);
-  tab(['table', 'members'].includes(asked) ? asked : 'nights');
+  $('settingsTab').hidden = !admin;
+  tabs($('group'));
 
-  $('inviteBtn').onclick = () => shareLink('הזמנה לקבוצה', `${location.origin}${location.pathname}?join=${g.invite_code}`);
-  $('resetInvite').hidden = !admin;
+  const invite = () => shareLink('הזמנה לקבוצה', `${location.origin}${location.pathname}?join=${g.invite_code}`);
+  $('inviteBtn').onclick = $('addMember').onclick = invite;
   $('resetInvite').onclick = async () => {
     if (!confirm('הקישור הישן יפסיק לעבוד. להחליף?')) return;
     if (fail((await db.from('groups').update({ invite_code: crypto.randomUUID() }).eq('id', groupId)).error)) location.reload();
   };
+  const edit = $('groupForm');
+  edit.name.value = g.name;
+  edit.hand.value = g.hand_value;
+  edit.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!fail((await db.from('groups').update({ name: edit.name.value.trim(), hand_value: Number(edit.hand.value) }).eq('id', groupId)).error)) return;
+    forget();
+    location.reload();
+  };
 
   const form = $('create');
   form.name.value = 'פוקר ' + new Date().toLocaleDateString('he-IL');
+  form.hand.value = g.hand_value;
   $('addNight').onclick = () => $('nightDlg').showModal();
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -148,11 +155,16 @@ async function openGroup() {
     if (fail(error)) location.href = '?n=' + data;
   };
 
+  // Deleting is for group admins: they slide the row left and confirm.
+  const gone = async (query) => { if (fail((await query).error)) location.reload(); };
   $('nights').replaceChildren(...(nights.data.length
-    ? nights.data.map((n) => h('li', {}, h('a', { className: 'flex items-center gap-2 py-3', href: '?n=' + n.id },
-        h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, n.name),
-        ...(n.closed_at ? [] : [h('span', { className: 'badge badge-accent' }, 'פתוח')]),
-        h('span', { className: 'text-sm opacity-70' }, new Date(n.created_at).toLocaleDateString('he-IL')))))
+    ? nights.data.map((n) => {
+        const row = h('a', { className: 'flex items-center gap-2 py-3 bg-base-100', href: '?n=' + n.id },
+          h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, n.name),
+          ...(n.closed_at ? [] : [h('span', { className: 'badge badge-accent' }, 'פתוח')]),
+          h('span', { className: 'text-sm opacity-70' }, new Date(n.created_at).toLocaleDateString('he-IL')));
+        return admin ? swipeRow(row, `למחוק את ${n.name}?`, () => gone(db.from('nights').delete().eq('id', n.id))) : h('li', {}, row);
+      })
     : [h('li', { className: 'py-3 opacity-70' }, 'עוד אין ערבים.')]));
 
   $('members').replaceChildren(...members.data.map((m) => {
@@ -161,9 +173,12 @@ async function openGroup() {
       if (!confirm(`למנות את ${m.profiles.name} למנהל?`)) return;
       if (fail((await db.from('group_members').update({ is_admin: true }).eq('group_id', groupId).eq('user_id', m.user_id)).error)) location.reload();
     };
-    return h('li', { className: 'flex items-center gap-2 py-2' }, face(m.profiles.avatar, 'w-9'),
+    const row = h('div', { className: 'flex items-center gap-2 py-2 bg-base-100' }, face(m.profiles.avatar, 'w-9'),
       h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, m.profiles.name),
       ...(m.is_admin ? [h('span', { className: 'badge' }, 'מנהל 👑')] : admin ? [promote] : []));
+    return admin && !m.is_admin
+      ? swipeRow(row, `להסיר את ${m.profiles.name} מהקבוצה?`, () => gone(db.from('group_members').delete().eq('group_id', groupId).eq('user_id', m.user_id)))
+      : h('li', {}, row);
   }));
 
   // Nights are dated by when they started, in local time, so reopening one never moves it between ranges.

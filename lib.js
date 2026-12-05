@@ -58,11 +58,9 @@ if (user) {
   }
 }
 
-export const page = (title, back) => {
+export const page = (title) => {
   $('title').textContent = title;
   document.title = `${title} · כבש והשכונה`;
-  $('back').hidden = !back;
-  if (back) $('back').href = back;
 };
 $('menuBtn').hidden = !user;
 $('account').hidden = !!user;
@@ -73,6 +71,26 @@ for (const b of document.querySelectorAll('.signOut')) b.onclick = signOut;
 if (profile) {
   $('navMe').append(face(profile.avatar, 'w-12'), h('b', { dir: 'auto', className: 'truncate' }, profile.name));
   $('navGroups').append(...groups.map((g) => h('li', {}, h('a', { href: '?g=' + g.id, dir: 'auto' }, g.name))));
+}
+
+// A list row that slides left to uncover a delete button; `remove` runs once the user confirms.
+export function swipeRow(content, ask, remove) {
+  const bin = h('button', { type: 'button', className: 'trash btn btn-error', ariaLabel: 'מחיקה' }, '🗑');
+  bin.onclick = () => confirm(ask) && remove();
+  return h('li', { className: 'swipe' }, content, bin);
+}
+
+// Buttons [data-tab] in root's tablist show the matching [data-panel]; the choice lives in the URL hash.
+export function tabs(root) {
+  const all = [...root.querySelectorAll('[data-tab]')].filter((t) => !t.hidden);
+  const show = (name) => {
+    for (const t of all) { const on = t.dataset.tab === name; t.classList.toggle('tab-active', on); t.ariaSelected = on; }
+    for (const p of root.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== name;
+    history.replaceState(null, '', '#' + name);
+  };
+  root.querySelector('[role=tablist]').onclick = (e) => e.target.dataset.tab && show(e.target.dataset.tab);
+  const asked = location.hash.slice(1);
+  show(all.some((t) => t.dataset.tab === asked) ? asked : all[0].dataset.tab);
 }
 
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -103,7 +121,6 @@ export function askSheep({ title, go, name = '', keep, onSubmit }) {
       h('input', { type: 'radio', name: 'avatar', value: code, checked: !i, className: 'sr-only', ariaLabel: 'כבש ' + (i + 1) }), avatar(code))));
   $('sitTitle').textContent = title;
   $('sitGo').textContent = go;
-  $('memberPick').replaceChildren();
   form.name.value = name;
   fill();
   $('shuffle').onclick = fill;

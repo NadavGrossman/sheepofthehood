@@ -72,6 +72,13 @@ begin
   assert (select count(*) from players where night_id = n and user_id = member) = 1, 'night invite seats the newcomer once';
   assert (select count(*) from players where night_id = n) = 2, 'another group''s code seats nobody';
   perform _as(host); delete from players where night_id = n and user_id = member;
+  insert into players (night_id, name) values (n, 'Member');
+  -- Without a code only group members can seat themselves; a taken name gets a number.
+  perform _as(outsider);
+  assert _rows(format('select join_night(null, %L)', n)) = -1, 'a spectator from outside the group cannot take a seat';
+  perform _as(member); perform join_night(null, n);
+  assert (select name from players where night_id = n and user_id = member) = 'Member 2', 'a taken name gets a number';
+  perform _as(host); delete from players where night_id = n and name like 'Member%';
 
   -- Who can read it.
   perform _as(outsider);
@@ -115,19 +122,31 @@ begin
   perform _as(host);
   assert _rows(format('update group_members set is_admin = true where group_id = %L', g)) = 0, 'member cannot promote';
   assert _rows(format('update groups set invite_code = gen_random_uuid() where id = %L', g)) = 0, 'member cannot reset the invite';
+  assert _rows(format('update groups set name = ''x'' where id = %L', g)) = 0, 'member cannot rename the group';
   perform _as(admin);
   assert _rows(format('update group_members set is_admin = true where user_id = %L', host)) = 1, 'admin promotes';
   assert _rows(format('update group_members set is_admin = false where user_id = %L', host)) = -1, 'no demotion';
   assert _rows(format('update group_members set user_id = %L where user_id = %L', outsider, member)) = -1, 'cannot swap who a membership belongs to';
   assert _rows(format('insert into group_members values (%L, %L)', g, outsider)) = -1, 'cannot add members without an invite';
-  assert _rows(format('update groups set name = ''x'' where id = %L', g)) = -1, 'only the invite code is editable';
+  assert _rows(format('update groups set created_at = now() where id = %L', g)) = -1, 'only name, hand value and invite code are editable';
   assert _rows(format('update groups set invite_code = gen_random_uuid() where id = %L', g)) = 1, 'admin resets the invite';
+  assert _rows(format('update groups set name = ''Hood 2'', hand_value = 50 where id = %L', g)) = 1, 'admin edits the group';
   assert _rows(format('update groups set invite_code = gen_random_uuid() where id = %L', other_g)) = 0, 'not in someone else''s group';
   perform _as(outsider);
   assert _rows(format('select join_group(%L)', code)) = -1, 'the old invite stops working';
 
-  -- Profiles: edit your own only.
+  -- Deleting: group admins only, and never another admin.
   perform _as(member);
+  assert _rows(format('delete from nights where id = %L', n)) = 0, 'member cannot delete a night';
+  assert _rows(format('delete from group_members where group_id = %L', g)) = 0, 'member cannot remove members';
+  perform _as(admin);
+  assert _rows(format('delete from group_members where group_id = %L', g)) = 1, 'admin removes plain members, never admins';
+  assert _rows(format('delete from nights where id = %L', n)) = 1, 'admin deletes a night';
+  perform _as(null);
+  assert (select count(*) from players where night_id = n) = 0, 'its seats go with it';
+
+  -- Profiles: edit your own only.
+  perform _as(host);
   assert _rows('update profiles set name = ''New''') = 1, 'profile edits touch only your own row';
 
   perform _as(null);

@@ -11,6 +11,7 @@ create table profiles (
 create table groups (
   id uuid primary key default gen_random_uuid(),
   name text not null check (length(name) between 1 and 60),
+  hand_value numeric not null default 25 check (hand_value > 0),  -- prefilled when a night is started
   invite_code uuid not null unique default gen_random_uuid(),
   created_at timestamptz not null default now()
 );
@@ -96,13 +97,16 @@ create policy "create own" on profiles for insert with check (id = auth.uid());
 create policy "edit own" on profiles for update using (id = auth.uid()) with check (id = auth.uid());
 
 create policy "members read" on groups for select using (is_member(id));
-create policy "admins reset invite" on groups for update using (is_group_admin(id)) with check (is_group_admin(id));
+create policy "admins edit" on groups for update using (is_group_admin(id)) with check (is_group_admin(id));
 
 create policy "members read" on group_members for select using (is_member(group_id));
 -- The check only passes for is_admin = true: promotion, never demotion.
 create policy "admins promote" on group_members for update using (is_group_admin(group_id)) with check (is_admin);
+-- Admins are never removed, so a group always keeps one.
+create policy "admins remove members" on group_members for delete using (is_group_admin(group_id) and not is_admin);
 
 create policy "members and link read" on nights for select using (is_member(group_id) or id = request_night());
+create policy "admins delete" on nights for delete using (is_group_admin(group_id));
 
 create policy "members and link read" on night_admins for select
   using (is_member(night_group(night_id)) or night_id = request_night());
@@ -122,9 +126,10 @@ revoke all on profiles, groups, group_members, nights, night_admins, players fro
 grant select on nights, night_admins, players to anon, authenticated;
 grant select on profiles, groups, group_members to authenticated;
 grant insert (id, name, avatar), update (name, avatar) on profiles to authenticated;
-grant update (invite_code) on groups to authenticated;
+grant update (name, hand_value, invite_code) on groups to authenticated;
 grant update (is_admin) on group_members to authenticated;
 grant insert, delete on night_admins to authenticated;
+grant delete on nights, group_members to authenticated;
 grant insert, update, delete on players to authenticated;
 
 create or replace function create_group(p_name text) returns uuid
@@ -146,16 +151,23 @@ begin
   return v_id;
 end $$;
 
--- A night invite: joins the night's group and, while the night is open, seats the newcomer.
--- A name already taken at the table leaves them unseated, for an admin to seat under another name.
+-- Taking a seat yourself: group members can, and so can anyone holding the group's invite code, who joins the group first.
+-- A name already at the table gets a number after it, as in the add-players dialog.
 create or replace function join_night(p_code uuid, p_night uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare v_group uuid := join_group(p_code);
+declare v_group uuid := night_group(p_night); v_name text; v_base text; v_avatar text; v_i int := 1;
 begin
-  if not exists (select 1 from nights where id = p_night and group_id = v_group and closed_at is null) then return; end if;
-  insert into players (night_id, user_id, name, avatar, buy_ins)
-    select p_night, id, name, avatar, 1 from profiles where id = auth.uid()
-    on conflict do nothing;
+  -- A code for some other group joins that group and seats nobody here.
+  if p_code is not null and join_group(p_code) is distinct from v_group then return; end if;
+  if not is_member(v_group) then raise exception 'ההזמנה כבר לא בתוקף'; end if;
+  if (select closed_at is not null from nights where id = p_night) then return; end if;
+  select name, name, avatar into v_name, v_base, v_avatar from profiles where id = auth.uid();
+  while exists (select 1 from players where night_id = p_night and name = v_name and user_id is distinct from auth.uid()) loop
+    v_i := v_i + 1;
+    v_name := left(v_base, 27) || ' ' || v_i;
+  end loop;
+  insert into players (night_id, user_id, name, avatar, buy_ins) values (p_night, auth.uid(), v_name, v_avatar, 1)
+    on conflict (night_id, user_id) do nothing;
 end $$;
 
 -- Whoever starts the night is seated and is its first admin.

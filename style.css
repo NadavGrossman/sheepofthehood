@@ -42,11 +42,19 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 #picker .sheep { border-radius: 18px; transition: transform .12s ease; }
 #picker input:checked + .sheep { box-shadow: 0 0 0 4px oklch(var(--a)); transform: scale(1.04); }
 #picker input:focus-visible + .sheep { outline: 2px solid oklch(var(--bc)); outline-offset: 4px; }
-/* The hopping sheep fills the page until a screen has something to show. */
-#loader { display: grid; place-items: center; padding-top: 22vh; font-size: 4rem; }
-#loader span { animation: hop .45s ease-in-out infinite alternate; }
+/* The wolf chases the sheep across the page until a screen has something to show. */
+#loader { padding-top: 22vh; font-size: 3rem; overflow: hidden; direction: ltr; }
+#loader div { display: flex; justify-content: center; gap: 1.5rem; animation: chase 1.6s linear infinite; }
+#loader span { animation: hop .3s ease-in-out infinite alternate; }
+#loader span + span { animation-delay: .15s; }
 main:has(> :not(#loader):not([hidden])) > #loader { display: none; }
-@keyframes hop { to { transform: translateY(-18px) rotate(-8deg); } }
+@keyframes chase { from { transform: translateX(45%); } to { transform: translateX(-45%); } }
+@keyframes hop { to { transform: translateY(-14px); } }
+/* A row that slides left to uncover its delete button. Left-to-right inside, so the button waits past the right edge. */
+.swipe { display: flex; direction: ltr; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.swipe::-webkit-scrollbar { display: none; }
+.swipe > :first-child { flex: 0 0 100%; direction: rtl; scroll-snap-align: start; }
+.swipe > .trash { flex: none; align-self: stretch; height: auto; border-radius: 0; scroll-snap-align: end; }
 #myTotal { font-size: 3rem; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 .actions { padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
 /* A button that can't be pressed yet stays in the flow instead of floating over the controls. */

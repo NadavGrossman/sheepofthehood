@@ -1,10 +1,12 @@
 // The night screen: the table, its tallies and the settle-up.
 import { settle, gap, net, allSubmitted, summary } from './settle.js';
-import { avatar } from './avatars.js';
-import { $, h, fail, money, signed, tone, face, page, db, user, nightId, askSheep, shareLink } from './lib.js';
+import { avatar, randomCode } from './avatars.js';
+import { $, h, fail, money, signed, tone, face, page, forget, db, user, params, nightId, signIn, shareLink } from './lib.js';
 
 const handsText = (n) => (n === 1 ? 'יד אחת' : `${n} ידיים`);
-const link = () => location.href.split('#')[0];
+// The plain night link is a view-only pass; with the group's invite code after it, the visitor can also take a seat.
+const link = () => `${location.origin}${location.pathname}?n=${nightId}`;
+const joinCode = params.get('join'), JOINING = 'joining';
 // members stays empty for anyone outside the group: the database only lists a group to its own members.
 let night, players = [], members = [], nightAdmins = new Set(), selected = null, writes = 0, pending = 0, leaving = null;
 let listView = location.hash === '#list';
@@ -13,8 +15,11 @@ if (nightId) openNight();
 
 async function openNight() {
   $('inviteBtn').onclick = () => shareLink('צפייה בערב', link());
-  $('viewBtn').onclick = () => { listView = !listView; history.replaceState(null, '', listView ? '#list' : link()); render(); };
-  $('addOther').onclick = openAdd;
+  $('viewBtn').onclick = () => { listView = !listView; history.replaceState(null, '', listView ? '#list' : location.pathname + location.search); render(); };
+  wireAdd();
+  $('joinNight').onclick = joinNight;
+  // Back from signing in to take a seat: carry on where the visitor left off.
+  if (user && sessionStorage[JOINING]) joinNight();
   $('close').onclick = () => setClosed(true);
   $('reopen').onclick = () => setClosed(false);
 
@@ -73,8 +78,8 @@ async function openNight() {
       db.from('groups').select('invite_code').eq('id', night.group_id).maybeSingle(),
     ]);
     members = m.data ?? [];
-    // Members share an invite that joins the group and returns here; everyone else can only pass on the view link.
-    if (g.data) $('inviteBtn').onclick = () => shareLink('הזמנה לערב', `${location.origin}${location.pathname}?join=${g.data.invite_code}&to=${nightId}`);
+    // Members share the link that also lets the visitor join; everyone else can only pass on the view link.
+    if (g.data) $('inviteBtn').onclick = () => shareLink('הזמנה לערב', `${link()}&join=${g.data.invite_code}`);
     render();
   }
   // shortcut: 5s polling instead of realtime, which can't see the x-night header the public link relies on.
@@ -113,6 +118,15 @@ async function save(id, patch) {
   load();
 }
 
+// Visitors sign in first and come back here; then the invite code (or membership) seats them.
+async function joinNight() {
+  if (!user) { sessionStorage[JOINING] = 1; return signIn(); }
+  sessionStorage.removeItem(JOINING);
+  if (!fail((await db.rpc('join_night', { p_code: joinCode, p_night: nightId })).error)) return load();
+  forget();
+  location.replace(link());
+}
+
 async function setClosed(closed) {
   fail((await db.rpc('set_closed', { p_night: nightId, p_closed: closed })).error);
   load();
@@ -124,34 +138,66 @@ async function setNightAdmin(uid, on) {
   await load();
 }
 
-async function seat(row) {
-  const { error } = await db.from('players').insert({ night_id: nightId, buy_ins: 1, ...row });
-  await load();
-  return fail(error?.code === '23505' ? { message: 'השם תפוס' } : error);
-}
+const stepBtn = (d, label) => {
+  const b = h('button', { type: 'button', className: 'btn btn-circle btn-sm text-lg ' + (d > 0 ? 'btn-accent' : 'btn-neutral'), textContent: d > 0 ? '+' : '−', ariaLabel: label });
+  b.dataset.step = d;
+  return b;
+};
 
-// Group members can be seated with one tap or made admin for tonight without sitting; anyone else is added as a guest below.
+// The add dialog: unseated group members plus any guests typed in, each with a tick and a starting number of hands.
+let picks = [];
 function openAdd() {
-  askSheep({ title: 'שחקן חדש', go: 'הוספת אורח', onSubmit: (name, avatar) => seat({ name, avatar }) });
-  fillMembers();
+  picks = members.filter((m) => !players.some((p) => p.user_id === m.user_id))
+    .map((m) => ({ user_id: m.user_id, ...m.profiles, hands: 1, on: false }));
+  renderPicks();
+  $('addDlg').showModal();
 }
 
-function fillMembers() {
-  $('memberPick').replaceChildren(...members.filter((m) => !players.some((p) => p.user_id === m.user_id)).map((m) => {
-    const on = isAdmin(m.user_id);
-    const admin = h('button', { type: 'button', className: 'btn btn-sm' + (on ? ' btn-accent' : ''), textContent: on ? 'מנהל ✓' : 'מנהל',
-      disabled: permanent(m.user_id) || m.user_id === user.id });
-    admin.onclick = async () => { await setNightAdmin(m.user_id, !on); fillMembers(); };
-    const sit = h('button', { type: 'button', className: 'btn btn-sm btn-neutral', textContent: 'להושיב' });
-    sit.onclick = async () => {
-      const { name, avatar } = m.profiles, user_id = m.user_id;
-      if (await seat({ user_id, name, avatar })) return fillMembers();
-      // Two people at one table can't share a name, so the admin picks how this one is shown tonight.
-      askSheep({ title: 'שם לערב', go: 'להושיב', name, keep: avatar, onSubmit: (name, avatar) => seat({ user_id, name, avatar }) });
-    };
-    return h('li', { className: 'flex items-center gap-2 py-2' }, face(m.profiles.avatar, 'w-9'),
-      h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, m.profiles.name), admin, sit);
+function renderPicks() {
+  $('picks').replaceChildren(...picks.map((p, i) => {
+    const li = h('li', { className: 'flex items-center gap-2 py-2' },
+      h('label', { className: 'flex items-center gap-2 flex-1 min-w-0 cursor-pointer' },
+        h('input', { type: 'checkbox', className: 'checkbox checkbox-accent', checked: p.on }), face(p.avatar, 'w-9'),
+        h('b', { dir: 'auto', className: 'truncate' }, p.name), ...(p.user_id ? [] : [h('span', { className: 'badge badge-sm' }, 'אורח')])),
+      h('span', { dir: 'ltr', className: 'flex items-center gap-1' }, stepBtn(-1, 'פחות ידיים'),
+        h('strong', { className: 'w-6 text-center text-lg tabular-nums' }, p.hands), stepBtn(1, 'עוד יד')));
+    li.dataset.i = i;
+    return li;
   }));
+  $('addGo').disabled = !picks.some((p) => p.on);
+}
+
+function wireAdd() {
+  $('addOther').onclick = openAdd;
+  $('addInvite').onclick = () => { $('addDlg').close(); $('inviteBtn').click(); };
+  $('guest').onsubmit = (e) => {
+    e.preventDefault();
+    picks.unshift({ name: e.target.name.value.trim(), avatar: randomCode(), hands: 1, on: true });
+    e.target.reset();
+    renderPicks();
+  };
+  $('picks').onchange = (e) => { picks[e.target.closest('li').dataset.i].on = e.target.checked; renderPicks(); };
+  $('picks').onclick = (e) => {
+    const step = e.target.closest('[data-step]')?.dataset.step;
+    if (!step) return;
+    const p = picks[e.target.closest('li').dataset.i];
+    p.hands = Math.max(1, p.hands + Number(step));
+    p.on = true;
+    renderPicks();
+  };
+  $('addGo').onclick = async () => {
+    // Two seats at one table can't share a name, so a clash gets a number after it.
+    const taken = new Set(players.map((p) => p.name));
+    const rows = picks.filter((p) => p.on).map(({ user_id = null, name, avatar, hands }) => {
+      let free = name;
+      for (let i = 2; taken.has(free); i++) free = `${name.slice(0, 27)} ${i}`;
+      taken.add(free);
+      return { night_id: nightId, user_id, name: free, avatar, buy_ins: hands };
+    });
+    const { error } = await db.from('players').insert(rows);
+    await load();
+    if (fail(error)) $('addDlg').close();
+  };
 }
 
 async function load() {
@@ -175,7 +221,7 @@ function render() {
   for (const p of players) p.is_admin = members.length > 0 && isAdmin(p.user_id);
   if (!boss) listView = false;
   $('viewBtn').hidden = !boss;
-  page(night.name, user && (members.length ? '?g=' + night.group_id : './'));
+  page(night.name);
   if (!players.some((p) => p.id === selected)) selected = null;
 
   const g = gap(players), submitted = allSubmitted(players), ready = submitted && g === 0;
@@ -213,6 +259,7 @@ function render() {
   }
 
   $('addOther').hidden = closed || !boss;
+  $('joinNight').hidden = closed || !!mine || !(joinCode || members.length);
   $('wa').hidden = !closed;
   $('wa').href = 'https://wa.me/?text=' + encodeURIComponent(summary(night, players, link()));
   $('close').hidden = closed || players.length < 2 || !boss;
@@ -320,17 +367,12 @@ function renderList(closed, hv) {
   const sig = JSON.stringify(players.map((p) => [p.id, p.avatar, p.name]));
   if (el.dataset.sig !== sig) {
     el.dataset.sig = sig;
-    const step = (d, label) => {
-      const b = h('button', { type: 'button', className: 'btn btn-circle btn-sm text-lg ' + (d > 0 ? 'btn-accent' : 'btn-neutral'), textContent: d > 0 ? '+' : '−', ariaLabel: label });
-      b.dataset.step = d;
-      return b;
-    };
     el.replaceChildren(...players.map((p) => {
       const li = h('li', { className: 'flex items-center gap-2 py-2' },
         face(p.avatar, 'w-9'), h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, p.name),
         money('', 'net font-black'),
-        h('span', { dir: 'ltr', className: 'steps flex items-center gap-1' }, step(-1, 'הורדת יד'),
-          h('strong', { className: 'w-6 text-center text-lg tabular-nums' }), step(1, 'קניית יד נוספת')),
+        h('span', { dir: 'ltr', className: 'steps flex items-center gap-1' }, stepBtn(-1, 'הורדת יד'),
+          h('strong', { className: 'w-6 text-center text-lg tabular-nums' }), stepBtn(1, 'קניית יד נוספת')),
         h('input', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', placeholder: 'סופי', ariaLabel: `ידיים בסוף של ${p.name}`,
           className: 'input input-bordered input-sm w-16 px-1 text-center font-bold placeholder:font-normal' }));
       li.dataset.id = p.id;
