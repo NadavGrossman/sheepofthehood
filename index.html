@@ -34,18 +34,26 @@
 <div class="drawer">
 <input id="nav" type="checkbox" class="drawer-toggle" aria-hidden="true" tabindex="-1">
 <div class="drawer-content">
-<header id="bar" class="navbar max-w-md mx-auto px-2 gap-1">
-  <button type="button" id="menuBtn" class="btn btn-circle btn-ghost" aria-label="תפריט" hidden>
-    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-  </button>
-  <h1 id="title" class="flex-1 min-w-0 truncate px-2 text-xl font-black text-neutral" dir="auto">כבש והשכונה</h1>
-  <button type="button" id="viewBtn" class="btn btn-circle btn-ghost" hidden>
-    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
-  </button>
-  <button type="button" id="inviteBtn" class="btn btn-circle btn-ghost" aria-label="שיתוף" hidden>
-    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h3v3h-3zm5 0h3v3h-3zm-5 5h3v3h-3zm5 0h3v3h-3z"/></svg>
-  </button>
-  <button type="button" id="account" class="btn btn-sm btn-accent" hidden>כניסה</button>
+<header id="bar" class="max-w-md mx-auto px-2 pt-2 grid grid-cols-[1fr_auto_1fr] items-center">
+  <div class="flex items-center gap-1">
+    <button type="button" id="menuBtn" class="btn btn-circle btn-ghost" aria-label="תפריט" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <a id="back" class="btn btn-circle btn-ghost" aria-label="חזרה לקבוצה" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+    </a>
+  </div>
+  <a id="logo" href="./" class="block w-12 rounded-full ring ring-base-100 overflow-hidden" aria-label="בית"></a>
+  <div class="flex items-center gap-1 justify-end">
+    <button type="button" id="viewBtn" class="btn btn-circle btn-ghost" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+    </button>
+    <button type="button" id="inviteBtn" class="btn btn-circle btn-ghost" aria-label="שיתוף" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h3v3h-3zm5 0h3v3h-3zm-5 5h3v3h-3zm5 0h3v3h-3z"/></svg>
+    </button>
+    <button type="button" id="account" class="btn btn-sm btn-accent" hidden>כניסה</button>
+  </div>
+  <h1 id="title" class="col-span-3 min-w-0 truncate text-center pt-2 pb-1 text-xl font-black text-neutral" dir="auto">כבש והשכונה</h1>
 </header>
 
 <main class="max-w-md mx-auto px-4 pb-10">
@@ -229,9 +237,10 @@
   <div class="modal-box">
     <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
     <h2 class="text-2xl font-black mb-4">הוספת שחקנים</h2>
-    <form id="guest" class="join w-full mb-2">
-      <input name="name" class="input input-bordered join-item w-full" required maxlength="28" dir="auto" placeholder="שם אורח" aria-label="שם אורח">
-      <button class="btn join-item">אורח חדש</button>
+    <button type="button" id="guestBtn" class="btn btn-block mb-2">אורח חדש</button>
+    <form id="guest" class="join w-full mb-2" hidden>
+      <input name="name" class="input input-bordered join-item w-full" required maxlength="28" dir="auto" placeholder="שם האורח" aria-label="שם האורח">
+      <button class="btn btn-accent join-item text-xl" aria-label="הוספת האורח">+</button>
     </form>
     <ul id="picks" class="divide-y divide-base-300 max-h-[45vh] overflow-y-auto"></ul>
     <button type="button" id="addGo" class="btn btn-accent btn-lg btn-block mt-4">הוספה</button>

@@ -78,6 +78,7 @@ async function openNight() {
       db.from('groups').select('invite_code').eq('id', night.group_id).maybeSingle(),
     ]);
     members = m.data ?? [];
+    if (members.length) { $('back').href = '?g=' + night.group_id; $('back').hidden = false; }
     // Members share the link that also lets the visitor join; everyone else can only pass on the view link.
     if (g.data) $('inviteBtn').onclick = () => shareLink('הזמנה לערב', `${link()}&join=${g.data.invite_code}`);
     render();
@@ -149,6 +150,8 @@ let picks = [];
 function openAdd() {
   picks = members.filter((m) => !players.some((p) => p.user_id === m.user_id))
     .map((m) => ({ user_id: m.user_id, ...m.profiles, hands: 1, on: false }));
+  $('guest').hidden = true;
+  $('guestBtn').hidden = false;
   renderPicks();
   $('addDlg').showModal();
 }
@@ -170,6 +173,7 @@ function renderPicks() {
 function wireAdd() {
   $('addOther').onclick = openAdd;
   $('addInvite').onclick = () => { $('addDlg').close(); $('inviteBtn').click(); };
+  $('guestBtn').onclick = () => { $('guestBtn').hidden = true; $('guest').hidden = false; $('guest').name.focus(); };
   $('guest').onsubmit = (e) => {
     e.preventDefault();
     picks.unshift({ name: e.target.name.value.trim(), avatar: randomCode(), hands: 1, on: true });

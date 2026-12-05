@@ -63,6 +63,7 @@ export const page = (title) => {
   $('title').textContent = title;
   document.title = `${title} · כבש והשכונה`;
 };
+$('logo').append(avatar('000000'));
 $('menuBtn').hidden = !user;
 $('account').hidden = !!user;
 $('account').onclick = signIn;
