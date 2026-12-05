@@ -1,0 +1,64 @@
+/* Theme, buttons, cards, inputs and modals come from daisyUI "retro". This file only adds what it has no component for. */
+:root { --teal: #7d9ea6; --felt: #4f8079; --felt-deep: #2f5a55; --rail: #b9652e; --rail-deep: #7d3f18; }
+body { min-height: 100vh; background: var(--teal); font-family: Rubik, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+[hidden] { display: none !important; }
+input[type=number] { appearance: textfield; -moz-appearance: textfield; }
+input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+.sheep { display: block; aspect-ratio: 1; overflow: hidden; flex: none; }
+.sheep svg { display: block; width: 100%; height: 100%; }
+
+.crew .sheep { width: 64px; margin: 0 -7px; border-radius: 9999px; border: 3px solid oklch(var(--b1)); box-shadow: 0 8px 16px rgb(0 0 0 / .25); }
+.crew .sheep:nth-child(odd) { transform: translateY(6px); }
+.crew .sheep:nth-child(3) { width: 88px; margin-top: -12px; z-index: 1; transform: none; }
+
+/* Poker table */
+.table-wrap { position: relative; max-width: 400px; aspect-ratio: 1 / 1.2; margin: 44px auto 40px; }
+.felt {
+  position: absolute; inset: 7% 13%; border-radius: 9999px; border: 13px solid var(--rail); display: grid; place-items: center;
+  background: radial-gradient(90% 70% at 50% 38%, #6a9c93 0%, var(--felt) 48%, var(--felt-deep) 100%);
+  box-shadow: 0 0 0 3px oklch(var(--b1)), 0 0 0 6px var(--rail-deep), inset 0 0 0 2px rgb(0 0 0 / .3), inset 0 10px 36px rgb(0 0 0 / .35), 0 22px 34px rgb(0 0 0 / .3);
+}
+.felt::before { content: ''; position: absolute; inset: 14px; border-radius: inherit; border: 1.5px dashed rgb(255 255 255 / .35); pointer-events: none; }
+.pot { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 22px; color: oklch(var(--b1)); }
+.pot-label { font-size: .85rem; font-weight: 700; color: #f3d9a4; }
+.pot strong { font-size: clamp(1.9rem, 9vw, 2.5rem); font-weight: 900; line-height: 1.1; text-shadow: 0 3px 0 rgb(0 0 0 / .25); font-variant-numeric: tabular-nums; }
+.pot-sub { margin-top: 6px; font-size: .8rem; opacity: .9; overflow-wrap: anywhere; }
+.pot-sub b { display: block; font-weight: 700; }
+
+#seats { position: absolute; inset: 0; --size: 62px; }
+#seats.small { --size: 52px; } #seats.tiny { --size: 44px; }
+.seat { position: absolute; transform: translate(-50%, -50%); width: 92px; display: flex; flex-direction: column; align-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.seat .sheep { width: var(--size); border-radius: 9999px; border: 3px solid oklch(var(--b1)); box-shadow: 0 6px 14px rgb(0 0 0 / .35); transition: box-shadow .15s ease, transform .15s ease; }
+.seat.sel .sheep { box-shadow: 0 0 0 4px oklch(var(--a)), 0 6px 14px rgb(0 0 0 / .35); transform: scale(1.06); }
+.plate { position: relative; margin-top: -6px; min-width: 62px; max-width: 92px; padding: 2px 9px 3px; border-radius: 10px; line-height: 1.25; text-align: center; background: oklch(var(--b1)); color: oklch(var(--bc)); box-shadow: 0 4px 10px rgb(0 0 0 / .3); }
+.seat.admin .plate b::after { content: ' 👑'; }
+.seat.me .plate { box-shadow: 0 0 0 2px oklch(var(--a)), 0 4px 10px rgb(0 0 0 / .3); }
+.plate b { display: block; font-size: .78rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plate span { display: inline-flex; align-items: center; gap: 4px; font-size: .76rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.chip { width: 11px; height: 11px; border-radius: 50%; background: oklch(var(--a)); border: 2px dashed oklch(var(--b1)); outline: 1px solid oklch(var(--a)); flex: none; }
+.pos { color: #2f7d4f; } .neg { color: #b3372f; }
+
+#picker .sheep { border-radius: 18px; transition: transform .12s ease; }
+#picker input:checked + .sheep { box-shadow: 0 0 0 4px oklch(var(--a)); transform: scale(1.04); }
+#picker input:focus-visible + .sheep { outline: 2px solid oklch(var(--bc)); outline-offset: 4px; }
+/* The hopping sheep fills the page until a screen has something to show. */
+#loader { display: grid; place-items: center; padding-top: 22vh; font-size: 4rem; }
+#loader span { animation: hop .45s ease-in-out infinite alternate; }
+main:has(> :not(#loader):not([hidden])) > #loader { display: none; }
+@keyframes hop { to { transform: translateY(-18px) rotate(-8deg); } }
+#myTotal { font-size: 3rem; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+.actions { padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
+/* A button that can't be pressed yet stays in the flow instead of floating over the controls. */
+.actions:has(:disabled) { position: static; }
+#qr { border: 8px solid #fff; max-width: 100%; height: auto !important; }
+
+/* Character peeking in from the screen edge (see peekers.js) */
+#peeker { position: fixed; left: 0; bottom: 9%; width: 104px; z-index: 5; transform: translateX(-52%) rotate(14deg); transform-origin: 0 100%; animation: peek 5s ease-in-out infinite; transition: transform .45s cubic-bezier(.3, 1.4, .5, 1); -webkit-tap-highlight-color: transparent; }
+#peeker svg, #peeker img { display: block; filter: drop-shadow(0 6px 10px rgb(0 0 0 / .3)); }
+#peeker.out { animation: none; transform: translateX(-14%) rotate(6deg); }
+.peek-say { position: absolute; left: 92%; bottom: 62%; width: max-content; max-width: 62vw; padding: 8px 14px; border-radius: 16px 16px 16px 4px; background: oklch(var(--b1)); color: oklch(var(--bc)); font-weight: 700; box-shadow: 0 6px 16px rgb(0 0 0 / .25); opacity: 0; transform: scale(.8); transform-origin: 0 100%; transition: opacity .2s ease, transform .25s ease; pointer-events: none; }
+#peeker.out .peek-say { opacity: 1; transform: rotate(-6deg); }
+@keyframes peek { 0%, 100% { transform: translateX(-52%) rotate(14deg); } 45% { transform: translateX(-44%) rotate(10deg); } 60% { transform: translateX(-46%) rotate(11deg); } }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

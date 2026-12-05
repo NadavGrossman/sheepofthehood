@@ -1,0 +1,350 @@
+// The night screen: the table, its tallies and the settle-up.
+import { settle, gap, net, allSubmitted, summary } from './settle.js';
+import { avatar } from './avatars.js';
+import { $, h, fail, money, signed, tone, face, page, db, user, nightId, askSheep, shareLink } from './lib.js';
+
+const handsText = (n) => (n === 1 ? 'יד אחת' : `${n} ידיים`);
+const link = () => location.href.split('#')[0];
+// members stays empty for anyone outside the group: the database only lists a group to its own members.
+let night, players = [], members = [], nightAdmins = new Set(), selected = null, writes = 0, pending = 0, leaving = null;
+let listView = location.hash === '#list';
+
+if (nightId) openNight();
+
+async function openNight() {
+  $('inviteBtn').onclick = () => shareLink('צפייה בערב', link());
+  $('viewBtn').onclick = () => { listView = !listView; history.replaceState(null, '', listView ? '#list' : link()); render(); };
+  $('addOther').onclick = openAdd;
+  $('close').onclick = () => setClosed(true);
+  $('reopen').onclick = () => setClosed(false);
+
+  $('seats').onclick = (e) => {
+    const id = e.target.closest('.seat')?.dataset.id;
+    if (!isAdmin(user?.id) || !players.some((p) => p.id === id)) return;
+    selected = selected === id ? null : id;
+    render();
+  };
+  const panel = $('panel');
+  panel.onclick = async (e) => {
+    const p = players.find((p) => p.id === panel.dataset.pid);
+    if (!p) return;
+    const step = e.target.closest('[data-step]')?.dataset.step;
+    if (step) bump(p, step);
+    else if (e.target.closest('.admin')) setNightAdmin(p.user_id, !p.is_admin);
+    else if (e.target.closest('.leave')) {
+      if (seated(p) && blockLeave(p)) return;
+      leaving = p.id;
+      render();
+      panel.querySelector('input').focus();
+    } else if (e.target.closest('.done')) {
+      selected = null;
+      render();
+    } else if (e.target.closest('.remove') && !blockLeave(p) && confirm(`להסיר את ${p.name}?`)) {
+      fail((await db.from('players').delete().eq('id', p.id)).error);
+      load();
+    }
+  };
+  panel.onsubmit = (e) => {
+    e.preventDefault();
+    const p = players.find((p) => p.id === panel.dataset.pid), v = panel.querySelector('input').value;
+    const patch = finalPatch(p, v);
+    leaving = null;
+    render();
+    save(p.id, patch);
+  };
+
+  $('list').onclick = (e) => {
+    const step = e.target.closest('[data-step]')?.dataset.step;
+    if (step) bump(players.find((p) => p.id === e.target.closest('li').dataset.id), step);
+  };
+  $('list').onchange = (e) => {
+    const li = e.target.closest('li'), p = players.find((p) => p.id === li.dataset.id);
+    if (e.target.value !== '' && seated(p) && blockLeave(p)) { delete li.dataset.final; return render(); }
+    const patch = finalPatch(p, e.target.value);
+    render();
+    save(p.id, patch);
+  };
+
+  await load();
+  if (!night) return;
+  if (user) {
+    const [m, g] = await Promise.all([
+      db.from('group_members').select('user_id, is_admin, profiles(name, avatar)').eq('group_id', night.group_id),
+      db.from('groups').select('invite_code').eq('id', night.group_id).maybeSingle(),
+    ]);
+    members = m.data ?? [];
+    // Members share an invite that joins the group and returns here; everyone else can only pass on the view link.
+    if (g.data) $('inviteBtn').onclick = () => shareLink('הזמנה לערב', `${location.origin}${location.pathname}?join=${g.data.invite_code}&to=${nightId}`);
+    render();
+  }
+  // shortcut: 5s polling instead of realtime, which can't see the x-night header the public link relies on.
+  document.addEventListener('visibilitychange', () => document.hidden || load());
+  setInterval(() => document.hidden || load(), 5000);
+}
+
+const me = () => players.find((p) => user && p.user_id === user.id);
+const seated = (p) => p.final_hands == null;
+const permanent = (uid) => members.some((m) => m.user_id === uid && m.is_admin);
+// Mirrors is_night_admin in schema.sql, which is what actually enforces it.
+const isAdmin = (uid) => !!uid && (permanent(uid) || nightAdmins.has(uid));
+// UI guard only: the last admin still playing can't get up while others are, so someone at the table can always run it.
+function blockLeave(p) {
+  const others = players.filter((q) => q !== p && seated(q));
+  const stuck = p.is_admin && others.length && !others.some((q) => q.is_admin);
+  if (stuck) alert('קודם ממנים מנהל אחר');
+  return stuck;
+}
+const finalPatch = (p, v) => {
+  p.final_hands = v === '' ? null : Number(v);
+  return { final_hands: p.final_hands };
+};
+
+function bump(p, step) {
+  p.buy_ins = Math.max(0, (p.buy_ins ?? 0) + Number(step));
+  render();
+  save(p.id, { buy_ins: p.buy_ins });
+}
+
+async function save(id, patch) {
+  writes++; pending++;
+  const { error } = await db.from('players').update(patch).eq('id', id);
+  pending--;
+  fail(error);
+  load();
+}
+
+async function setClosed(closed) {
+  fail((await db.rpc('set_closed', { p_night: nightId, p_closed: closed })).error);
+  load();
+}
+
+async function setNightAdmin(uid, on) {
+  const q = db.from('night_admins');
+  fail((await (on ? q.insert({ night_id: nightId, user_id: uid }) : q.delete().eq('night_id', nightId).eq('user_id', uid))).error);
+  await load();
+}
+
+async function seat(row) {
+  const { error } = await db.from('players').insert({ night_id: nightId, buy_ins: 1, ...row });
+  await load();
+  return fail(error?.code === '23505' ? { message: 'השם תפוס' } : error);
+}
+
+// Group members can be seated with one tap or made admin for tonight without sitting; anyone else is added as a guest below.
+function openAdd() {
+  askSheep({ title: 'שחקן חדש', go: 'הוספת אורח', onSubmit: (name, avatar) => seat({ name, avatar }) });
+  fillMembers();
+}
+
+function fillMembers() {
+  $('memberPick').replaceChildren(...members.filter((m) => !players.some((p) => p.user_id === m.user_id)).map((m) => {
+    const on = isAdmin(m.user_id);
+    const admin = h('button', { type: 'button', className: 'btn btn-sm' + (on ? ' btn-accent' : ''), textContent: on ? 'מנהל ✓' : 'מנהל',
+      disabled: permanent(m.user_id) || m.user_id === user.id });
+    admin.onclick = async () => { await setNightAdmin(m.user_id, !on); fillMembers(); };
+    const sit = h('button', { type: 'button', className: 'btn btn-sm btn-neutral', textContent: 'להושיב' });
+    sit.onclick = async () => {
+      const { name, avatar } = m.profiles, user_id = m.user_id;
+      if (await seat({ user_id, name, avatar })) return fillMembers();
+      // Two people at one table can't share a name, so the admin picks how this one is shown tonight.
+      askSheep({ title: 'שם לערב', go: 'להושיב', name, keep: avatar, onSubmit: (name, avatar) => seat({ user_id, name, avatar }) });
+    };
+    return h('li', { className: 'flex items-center gap-2 py-2' }, face(m.profiles.avatar, 'w-9'),
+      h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, m.profiles.name), admin, sit);
+  }));
+}
+
+async function load() {
+  const w = writes;
+  const [n, p, a] = await Promise.all([
+    db.from('nights').select().eq('id', nightId).maybeSingle(),
+    db.from('players').select().eq('night_id', nightId).order('name'),
+    db.from('night_admins').select('user_id').eq('night_id', nightId),
+  ]);
+  $('night').hidden = $('inviteBtn').hidden = !n.data;
+  $('missing').hidden = !!n.data;
+  // A fetch that raced a tap would put the old count back for a moment; the save's own reload follows.
+  if (!n.data || w !== writes || pending) return;
+  night = n.data; players = p.data ?? []; nightAdmins = new Set((a.data ?? []).map((r) => r.user_id));
+  render();
+}
+
+function render() {
+  const closed = !!night.closed_at, hv = Number(night.hand_value), mine = me(), boss = isAdmin(user?.id);
+  // Crowns are for group members; the public link shows the table without roles.
+  for (const p of players) p.is_admin = members.length > 0 && isAdmin(p.user_id);
+  if (!boss) listView = false;
+  $('viewBtn').hidden = !boss;
+  page(night.name, user && (members.length ? '?g=' + night.group_id : './'));
+  if (!players.some((p) => p.id === selected)) selected = null;
+
+  const g = gap(players), submitted = allSubmitted(players), ready = submitted && g === 0;
+  const transfers = ready ? settle(players, hv) : [];
+
+  const hands = players.reduce((s, p) => s + (p.buy_ins ?? 0), 0);
+  $('pot').textContent = hands * hv + '₪';
+  $('potSub').replaceChildren(h('b', { dir: 'auto' }, night.name), `${handsText(hands)} × `, money(hv + '₪'));
+  $('seatView').hidden = listView;
+  $('list').hidden = !listView || !players.length;
+  $('viewBtn').ariaLabel = listView ? 'תצוגת שולחן' : 'תצוגת רשימה';
+  $('viewBtn').classList.toggle('btn-active', listView);
+  renderList(closed, hv);
+  renderSeats(closed, hv, mine);
+  // The controls under the table belong to the viewer, or to whichever seat they tapped.
+  const sel = players.find((p) => p.id === selected);
+  renderPanel(closed ? null : sel ?? mine, !boss ? 'view' : sel && sel !== mine ? 'manage' : 'own', hv);
+
+  const off = !closed && submitted && g !== 0;
+  $('status').hidden = !off;
+  $('status').textContent = off ? `${g > 0 ? 'עודף' : 'חוסר'} של ${handsText(Math.abs(g))}` : '';
+
+  const byName = Object.fromEntries(players.map((p) => [p.name, p]));
+  const who = (name) => h('span', { className: 'flex items-center gap-2 flex-1 min-w-0 font-medium' },
+    face(byName[name].avatar, 'w-9'), h('span', { dir: 'auto', className: 'truncate' }, name));
+  $('payouts').hidden = !closed;
+  const paySig = JSON.stringify(transfers);
+  if ($('transfers').dataset.sig !== paySig) {
+    $('transfers').dataset.sig = paySig;
+    $('transfers').replaceChildren(...(transfers.length
+      ? transfers.map((t) => h('li', { className: 'flex items-center gap-2 py-3' },
+          who(t.from), h('span', { className: 'opacity-60', ariaLabel: 'משלם ל' }, '←'), who(t.to),
+          money(t.amount + '₪', 'badge badge-accent badge-lg font-black min-w-16')))
+      : [h('li', { className: 'py-3 opacity-70' }, 'אין תשלומים.')]));
+  }
+
+  $('addOther').hidden = closed || !boss;
+  $('wa').hidden = !closed;
+  $('wa').href = 'https://wa.me/?text=' + encodeURIComponent(summary(night, players, link()));
+  $('close').hidden = closed || players.length < 2 || !boss;
+  $('close').disabled = !ready;
+  $('reopen').hidden = !closed || !boss;
+}
+
+function renderSeats(closed, hv, mine) {
+  // The viewer sits at the bottom of the table, everyone else around from there.
+  const order = [...players.filter((p) => p === mine), ...players.filter((p) => p !== mine)];
+  const el = $('seats'), n = order.length;
+  // Sheep are rebuilt only when the seating changes; redrawing them on every tap makes the table flicker.
+  const sig = JSON.stringify([mine?.id, order.map((p) => [p.id, p.avatar, p.name])]);
+  if (el.dataset.sig !== sig) {
+    el.dataset.sig = sig;
+    el.className = n > 9 ? 'tiny' : n > 6 ? 'small' : '';
+    el.replaceChildren(...order.map((p, i) => {
+      const angle = Math.PI / 2 + (i * 2 * Math.PI) / n;
+      const seat = h('button', { type: 'button' }, avatar(p.avatar),
+        h('span', { className: 'plate' }, h('b', { dir: 'auto' }, p.name), h('span', { dir: 'ltr' })));
+      seat.dataset.id = p.id;
+      seat.style.left = 50 + 37 * Math.cos(angle) + '%';
+      seat.style.top = 50 + 43 * Math.sin(angle) + '%';
+      return seat;
+    }));
+  }
+  order.forEach((p, i) => {
+    const seat = el.children[i], sub = seat.querySelector('.plate span'), v = net(p, hv);
+    seat.disabled = closed;
+    seat.ariaPressed = p.id === selected;
+    seat.ariaLabel = `${p.name}, ${handsText(p.buy_ins ?? 0)}`;
+    seat.className = 'seat' + (p.id === selected ? ' sel' : '') + (p === mine ? ' me' : '') + (p.is_admin ? ' admin' : '');
+    const text = closed ? signed(v) : `${p.buy_ins ?? 0}${p.final_hands != null ? ' ✓' : ''}`;
+    if (sub.dataset.t === closed + text) return;
+    sub.dataset.t = closed + text;
+    sub.className = closed ? tone(v) : '';
+    sub.replaceChildren(...(closed ? [] : [h('i', { className: 'chip' })]), text);
+  });
+}
+
+// Hands bought, then final stack + checkout. Mode 'manage' (someone else's seat) adds their name, admin toggle and remove/done;
+// 'view' is the read-only count a seated non-admin sees.
+function renderPanel(p, mode, hv) {
+  const manage = mode === 'manage';
+  const panel = $('panel');
+  panel.hidden = !p;
+  if (!p) return;
+  // Rebuild only when the player changes, so taps and typing never lose focus.
+  const key = p.id + p.avatar + mode;
+  if (panel.dataset.key !== key) {
+    panel.dataset.key = key;
+    panel.dataset.pid = p.id;
+    delete panel.dataset.final;
+    const head = (...buttons) => h('div', { className: 'flex items-center gap-2' },
+      face(p.avatar, 'w-10'), h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate text-lg' }, p.name), ...buttons,
+      h('button', { type: 'button', className: 'btn btn-ghost btn-sm btn-circle done', textContent: '✕', ariaLabel: 'סגירה' }));
+    const count = () => h('div', { className: 'count text-center', ariaLive: 'polite' },
+      h('strong', { className: 'block text-4xl font-black tabular-nums leading-none' }), money('', 'text-sm opacity-70'));
+    const step = (d, label, cls) => {
+      const b = h('button', { type: 'button', className: `btn btn-circle btn-lg text-3xl shadow ${cls}`, textContent: d > 0 ? '+' : '−', ariaLabel: label });
+      b.dataset.step = d;
+      return b;
+    };
+    const form = () => h('form', { className: 'card-body gap-4 p-4' },
+      ...(manage ? [head(h('button', { type: 'button', className: 'btn btn-sm admin' }),
+        h('button', { type: 'button', className: 'btn btn-ghost btn-sm text-error remove', textContent: 'הסרה' }))] : []),
+      h('div', { dir: 'ltr', className: 'flex items-center justify-between bg-base-200 rounded-box p-2' },
+        step(-1, 'הורדת יד', 'btn-neutral'),
+        count(),
+        step(1, 'קניית יד נוספת', 'btn-accent')),
+      h('button', { type: 'button', className: 'leave btn btn-lg btn-block' }),
+      h('div', { className: 'final flex items-center gap-2' },
+        h('input', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', placeholder: 'ידיים בסוף', ariaLabel: 'ידיים בסוף',
+          className: 'input input-bordered input-lg flex-1 min-w-0 text-center font-bold placeholder:font-normal placeholder:text-base' }),
+        h('button', { className: 'btn btn-lg btn-neutral', textContent: 'אישור' })));
+    if (mode === 'view') panel.replaceChildren(h('div', { className: 'card-body p-4' }, count()));
+    else panel.replaceChildren(form());
+  }
+  const strong = panel.querySelector('.count strong'), out = mode === 'view' && !seated(p), v = net(p, hv);
+  strong.textContent = out ? signed(v) : (mode === 'view' ? 'ידיים: ' : '') + (p.buy_ins ?? 0);
+  strong.className = 'block text-4xl font-black tabular-nums leading-none ' + (out ? tone(v) : '');
+  panel.querySelector('.count span').textContent = out ? '' : (p.buy_ins ?? 0) * hv + '₪';
+  if (mode === 'view') return;
+  const toggle = panel.querySelector('.admin');
+  if (toggle) {
+    toggle.textContent = p.is_admin ? 'מנהל ✓' : 'מנהל';
+    toggle.classList.toggle('btn-accent', !!p.is_admin);
+    toggle.hidden = !p.user_id;
+    toggle.disabled = permanent(p.user_id);
+  }
+  const input = panel.querySelector('input'), leave = panel.querySelector('.leave'), final = String(p.final_hands ?? '');
+  // Only overwrite the field when the saved value changes, so a number typed but not yet confirmed survives the refresh.
+  if (panel.dataset.final !== final) { panel.dataset.final = final; input.value = final; }
+  input.required = !final;
+  // The final-hands field only appears after "getting up", so nobody fills it mid-game.
+  leave.hidden = leaving === p.id;
+  panel.querySelector('.final').hidden = leaving !== p.id;
+  leave.textContent = final ? `סופי: ${final} ✓` : 'לקום';
+  leave.className = 'leave btn btn-lg btn-block ' + (final ? 'btn-success' : 'btn-outline');
+}
+
+// Everyone's tallies in one list, for whoever runs the night: − / + per player and the final hands field.
+function renderList(closed, hv) {
+  const el = $('list');
+  const sig = JSON.stringify(players.map((p) => [p.id, p.avatar, p.name]));
+  if (el.dataset.sig !== sig) {
+    el.dataset.sig = sig;
+    const step = (d, label) => {
+      const b = h('button', { type: 'button', className: 'btn btn-circle btn-sm text-lg ' + (d > 0 ? 'btn-accent' : 'btn-neutral'), textContent: d > 0 ? '+' : '−', ariaLabel: label });
+      b.dataset.step = d;
+      return b;
+    };
+    el.replaceChildren(...players.map((p) => {
+      const li = h('li', { className: 'flex items-center gap-2 py-2' },
+        face(p.avatar, 'w-9'), h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, p.name),
+        money('', 'net font-black'),
+        h('span', { dir: 'ltr', className: 'steps flex items-center gap-1' }, step(-1, 'הורדת יד'),
+          h('strong', { className: 'w-6 text-center text-lg tabular-nums' }), step(1, 'קניית יד נוספת')),
+        h('input', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', placeholder: 'סופי', ariaLabel: `ידיים בסוף של ${p.name}`,
+          className: 'input input-bordered input-sm w-16 px-1 text-center font-bold placeholder:font-normal' }));
+      li.dataset.id = p.id;
+      return li;
+    }));
+  }
+  players.forEach((p, i) => {
+    const li = el.children[i], input = li.querySelector('input'), netEl = li.querySelector('.net'), v = net(p, hv), final = String(p.final_hands ?? '');
+    li.querySelector('strong').textContent = p.buy_ins ?? 0;
+    if (li.dataset.final !== final) { li.dataset.final = final; input.value = final; }
+    input.disabled = closed;
+    li.querySelector('.steps').hidden = closed;
+    netEl.hidden = !closed;
+    netEl.className = 'net font-black ' + tone(v);
+    netEl.textContent = closed ? signed(v) : '';
+  });
+}

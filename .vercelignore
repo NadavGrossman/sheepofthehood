@@ -1,0 +1,4 @@
+schema.sql
+schema.test.sql
+*.test.js
+.claude

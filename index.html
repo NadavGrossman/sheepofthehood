@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="he" dir="rtl" data-theme="retro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7d9ea6">
+<title>כבש והשכונה</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐑</text></svg>">
+<link rel="preconnect" href="https://YOUR-PROJECT.supabase.co" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="modulepreload" href="lib.js">
+<link rel="modulepreload" href="avatars.js">
+<link rel="modulepreload" href="peekers.js">
+<link rel="modulepreload" href="settle.js">
+<link rel="modulepreload" href="stats.js">
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap" rel="stylesheet">
+<!-- Theme and components: daisyUI "retro" (MIT) on Tailwind. style.css only adds the poker table. -->
+<link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.5"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" class="absolute" aria-hidden="true">
+  <defs>
+    <radialGradient id="sheepGlow" cx="50%" cy="38%" r="65%"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></radialGradient>
+    <filter id="sheepPaint" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".045" numOctaves="2" seed="4"/><feDisplacementMap in="SourceGraphic" scale="2.4"/></filter>
+    <filter id="sheepGrain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="7"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .6 -.2"/></filter>
+  </defs>
+</svg>
+
+<div class="drawer">
+<input id="nav" type="checkbox" class="drawer-toggle" aria-hidden="true" tabindex="-1">
+<div class="drawer-content">
+<header id="bar" class="navbar max-w-md mx-auto px-2 gap-1">
+  <button type="button" id="menuBtn" class="btn btn-circle btn-ghost" aria-label="תפריט" hidden>
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+  </button>
+  <a id="back" class="btn btn-circle btn-ghost" aria-label="חזרה" hidden>
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+  </a>
+  <h1 id="title" class="flex-1 min-w-0 truncate px-2 text-xl font-black text-neutral" dir="auto">כבש והשכונה</h1>
+  <button type="button" id="viewBtn" class="btn btn-circle btn-ghost" hidden>
+    <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>
+  </button>
+  <button type="button" id="inviteBtn" class="btn btn-circle btn-ghost" aria-label="שיתוף" hidden>
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zm8-2h3v3h-3zm5 0h3v3h-3zm-5 5h3v3h-3zm5 0h3v3h-3z"/></svg>
+  </button>
+  <button type="button" id="account" class="btn btn-sm btn-accent" hidden>כניסה</button>
+</header>
+
+<main class="max-w-md mx-auto px-4 pb-10">
+  <div id="loader" role="status" aria-label="טוען"><span>🐑</span></div>
+  <section id="welcome" class="text-center pt-16" hidden>
+    <div id="crew" class="crew flex justify-center mb-5" aria-hidden="true"></div>
+    <h1 class="text-5xl font-black text-neutral leading-tight mb-7">כבש והשכונה</h1>
+    <button id="signIn" class="btn btn-accent btn-lg btn-block shadow">כניסה עם Google</button>
+    <a class="link text-sm text-neutral/70 block mt-4" href="privacy.html">פרטיות</a>
+  </section>
+
+  <section id="me" class="flex flex-col gap-4" hidden>
+    <a id="meCard" href="?me" class="flex items-center gap-3 min-w-0"></a>
+    <div id="myStats" class="card bg-base-100 shadow-xl" hidden>
+      <div class="card-body py-5 gap-3 text-center">
+        <strong id="myTotal" dir="ltr"></strong>
+        <div id="myChart"></div>
+        <div id="myTiles" class="grid grid-cols-3 gap-2"></div>
+      </div>
+    </div>
+    <div class="card bg-base-100 shadow-xl">
+      <div class="card-body py-5">
+        <div class="flex items-center">
+          <h2 class="card-title flex-1">קבוצות</h2>
+          <button type="button" id="addGroup" class="btn btn-accent btn-sm">+ קבוצה</button>
+        </div>
+        <ul id="groups" class="divide-y divide-base-300"></ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="settings" class="flex flex-col gap-4" hidden>
+    <div class="card bg-base-100 shadow-xl">
+      <div class="card-body items-center gap-3">
+        <div id="myFace"></div>
+        <b id="myName" class="text-2xl" dir="auto"></b>
+        <button type="button" id="editProfile" class="btn btn-outline btn-block">עריכה</button>
+      </div>
+    </div>
+    <a class="btn btn-ghost btn-block" href="privacy.html">פרטיות</a>
+    <button type="button" class="signOut btn btn-ghost btn-block text-error">יציאה</button>
+  </section>
+
+  <section id="group" class="flex flex-col gap-4" hidden>
+    <div id="tabs" role="tablist" class="tabs tabs-boxed bg-base-100 shadow">
+      <button type="button" role="tab" class="tab" data-tab="nights">ערבים</button>
+      <button type="button" role="tab" class="tab" data-tab="table">טבלה</button>
+      <button type="button" role="tab" class="tab" data-tab="members">חברים</button>
+    </div>
+    <div data-panel="nights" class="flex flex-col gap-4">
+      <button type="button" id="addNight" class="btn btn-accent btn-lg btn-block shadow">+ ערב</button>
+      <div class="card bg-base-100 shadow-xl"><ul id="nights" class="card-body py-2 gap-0 divide-y divide-base-300"></ul></div>
+    </div>
+    <div data-panel="table" class="card bg-base-100 shadow-xl">
+      <div class="card-body py-5">
+        <div class="flex items-center gap-2">
+          <input id="from" type="date" class="input input-bordered input-sm flex-1 min-w-0" aria-label="מתאריך">
+          <span aria-hidden="true">עד</span>
+          <input id="to" type="date" class="input input-bordered input-sm flex-1 min-w-0" aria-label="עד תאריך">
+        </div>
+        <div id="groupStats" class="overflow-x-auto"></div>
+      </div>
+    </div>
+    <div data-panel="members" class="card bg-base-100 shadow-xl"><ul id="members" class="card-body py-2 gap-0 divide-y divide-base-300"></ul></div>
+  </section>
+
+  <section id="night" hidden>
+    <div id="tableView">
+      <p id="status" class="alert alert-error justify-center text-center py-2 text-sm font-medium shadow" role="status"></p>
+
+      <div id="seatView">
+      <div class="table-wrap">
+        <div class="felt">
+          <div class="pot">
+            <span class="pot-label">קופה</span>
+            <strong id="pot" dir="ltr">0₪</strong>
+            <span id="potSub" class="pot-sub"></span>
+          </div>
+        </div>
+        <div id="seats"></div>
+      </div>
+      <div id="panel" class="card bg-base-100 shadow-xl mb-4" hidden></div>
+
+      </div>
+
+      <ul id="list" class="card bg-base-100 shadow-xl mb-4 px-3 divide-y divide-base-300" hidden></ul>
+
+      <div id="payouts" class="card bg-base-100 shadow-xl mb-4" hidden>
+        <div class="card-body py-5">
+          <h2 class="card-title">תשלומים</h2>
+          <ul id="transfers" class="divide-y divide-base-300"></ul>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-3">
+        <button id="addOther" class="btn btn-outline btn-block" hidden>+ שחקן</button>
+        <button id="reopen" class="btn btn-outline btn-block" hidden>פתיחה מחדש</button>
+      </div>
+      <div class="actions sticky bottom-0 z-[1] pt-3">
+        <a id="wa" class="btn btn-success btn-lg btn-block shadow-lg" target="_blank" rel="noopener" hidden>שיתוף בוואטסאפ</a>
+        <button id="close" class="btn btn-neutral btn-lg btn-block shadow-lg" hidden>סיום</button>
+      </div>
+    </div>
+  </section>
+
+  <p id="missing" class="alert justify-center" hidden>לא נמצא. <a class="link" href="./">בית</a></p>
+</main>
+</div>
+
+<div class="drawer-side z-20">
+  <label for="nav" class="drawer-overlay" aria-label="סגירה"></label>
+  <nav class="bg-base-100 min-h-full w-72 p-4 flex flex-col" aria-label="תפריט">
+    <a id="navMe" href="?me" class="flex items-center gap-3 p-2 mb-3 min-w-0 text-lg"></a>
+    <ul class="menu p-0 text-base flex-1 flex-nowrap">
+      <li><a href="./">בית</a></li>
+      <li><h2 class="menu-title">קבוצות</h2><ul id="navGroups"></ul></li>
+      <li><a href="?me">הגדרות</a></li>
+      <li><a href="privacy.html">פרטיות</a></li>
+    </ul>
+    <button type="button" class="signOut btn btn-ghost text-error">יציאה</button>
+  </nav>
+</div>
+</div>
+
+<button type="button" id="peeker" hidden><span class="peek-art"></span><span class="peek-say" role="status"></span></button>
+
+<dialog id="inviteDlg" class="modal modal-bottom sm:modal-middle">
+  <div class="modal-box text-center">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
+    <h2 id="inviteTitle" class="text-2xl font-black mb-4"></h2>
+    <canvas id="qr" class="mx-auto mb-4 rounded-box" aria-label="קוד QR של הקישור"></canvas>
+    <button id="copy" class="btn btn-outline btn-block"></button>
+    <button id="resetInvite" class="btn btn-ghost btn-sm btn-block text-error mt-2" hidden>קישור חדש</button>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
+</dialog>
+
+<dialog id="sitDlg" class="modal modal-bottom sm:modal-middle">
+  <div class="modal-box">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
+    <h2 id="sitTitle" class="text-2xl font-black mb-4"></h2>
+    <ul id="memberPick" class="divide-y divide-base-300 mb-2"></ul>
+    <form id="add" class="flex flex-col gap-4">
+      <label class="form-control">
+        <span class="label-text font-medium mb-2">שם</span>
+        <input name="name" class="input input-bordered input-lg" required maxlength="30" dir="auto" autocomplete="nickname">
+      </label>
+      <div class="flex items-center justify-between">
+        <span id="pickLabel" class="label-text font-medium">כבש</span>
+        <button type="button" id="shuffle" class="btn btn-sm">ערבוב</button>
+      </div>
+      <div id="picker" class="grid grid-cols-4 gap-3" role="radiogroup" aria-labelledby="pickLabel"></div>
+      <button id="sitGo" class="btn btn-accent btn-lg btn-block"></button>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
+</dialog>
+
+<dialog id="groupDlg" class="modal modal-bottom sm:modal-middle">
+  <div class="modal-box">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
+    <h2 class="text-2xl font-black mb-4">קבוצה חדשה</h2>
+    <form id="newGroup" class="flex flex-col gap-4">
+      <input name="name" class="input input-bordered input-lg" required maxlength="60" dir="auto" placeholder="שם" aria-label="שם הקבוצה">
+      <button class="btn btn-accent btn-lg btn-block">יצירה</button>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
+</dialog>
+
+<dialog id="nightDlg" class="modal modal-bottom sm:modal-middle">
+  <div class="modal-box">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
+    <h2 class="text-2xl font-black mb-4">ערב חדש</h2>
+    <form id="create" class="flex flex-col gap-4">
+      <label class="form-control">
+        <span class="label-text font-medium mb-2">שם</span>
+        <input name="name" class="input input-bordered input-lg" required maxlength="60" dir="auto">
+      </label>
+      <label class="form-control">
+        <span class="label-text font-medium mb-2">שווי יד</span>
+        <span class="join">
+          <input name="hand" class="input input-bordered input-lg join-item w-full" type="number" inputmode="decimal" min="1" step="any" value="25" required>
+          <span class="join-item btn btn-lg no-animation pointer-events-none">₪</span>
+        </span>
+      </label>
+      <button class="btn btn-accent btn-lg btn-block">התחלה</button>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
+</dialog>
+
+<script type="module" src="home.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

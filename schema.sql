@@ -1,0 +1,191 @@
+-- Whole schema. Running it wipes every group and night.
+drop table if exists players, night_admins, night_secrets, nights, group_members, groups, profiles, app_config cascade;
+drop function if exists create_night(text, numeric), create_night(text, numeric, text), set_closed(uuid, uuid, boolean);
+
+create table profiles (
+  id uuid primary key references auth.users on delete cascade,
+  name text not null check (length(name) between 1 and 30),
+  avatar text not null check (avatar ~ '^[0-9]{6}$')  -- six trait digits, see avatars.js
+);
+
+create table groups (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (length(name) between 1 and 60),
+  invite_code uuid not null unique default gen_random_uuid(),
+  created_at timestamptz not null default now()
+);
+
+create table group_members (
+  group_id uuid references groups on delete cascade,
+  user_id uuid references profiles on delete cascade,
+  is_admin boolean not null default false,
+  primary key (group_id, user_id)
+);
+
+create table nights (
+  id uuid primary key default gen_random_uuid(),
+  group_id uuid not null references groups on delete cascade,
+  name text not null check (length(name) between 1 and 60),
+  hand_value numeric not null check (hand_value > 0),
+  closed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table night_admins (
+  night_id uuid references nights on delete cascade,
+  user_id uuid references profiles on delete cascade,
+  primary key (night_id, user_id)
+);
+
+-- user_id null = guest. name and avatar are the seat's own copy, so a later profile edit leaves past nights alone.
+create table players (
+  id uuid primary key default gen_random_uuid(),
+  night_id uuid not null references nights on delete cascade,
+  user_id uuid references profiles on delete set null,
+  name text not null check (length(name) between 1 and 30),
+  avatar text check (avatar ~ '^[0-9]{6}$'),
+  buy_ins int check (buy_ins >= 0),
+  final_hands numeric check (final_hands >= 0),
+  unique (night_id, name),
+  unique (night_id, user_id)
+);
+
+-- Security definer so the policies below can ask these without re-entering row-level security.
+create or replace function is_member(p_group uuid, p_user uuid default auth.uid()) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from group_members where group_id = p_group and user_id = p_user)
+$$;
+
+create or replace function is_group_admin(p_group uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from group_members where group_id = p_group and user_id = auth.uid() and is_admin)
+$$;
+
+create or replace function shares_group(p_user uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from group_members a join group_members b using (group_id)
+                 where a.user_id = auth.uid() and b.user_id = p_user)
+$$;
+
+create or replace function night_group(p_night uuid) returns uuid
+language sql stable security definer set search_path = public as $$
+  select group_id from nights where id = p_night
+$$;
+
+-- Appointed for the night, or an admin of its group.
+create or replace function is_night_admin(p_night uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from night_admins where night_id = p_night and user_id = auth.uid())
+      or is_group_admin(night_group(p_night))
+$$;
+
+-- The night link is a read-only pass: a request sees the night named in its x-night header.
+create or replace function request_night() returns uuid language sql stable as $$
+  select (nullif(current_setting('request.headers', true), '')::json ->> 'x-night')::uuid
+$$;
+
+alter table profiles enable row level security;
+alter table groups enable row level security;
+alter table group_members enable row level security;
+alter table nights enable row level security;
+alter table night_admins enable row level security;
+alter table players enable row level security;
+
+create policy "read own and groupmates" on profiles for select using (id = auth.uid() or shares_group(id));
+create policy "create own" on profiles for insert with check (id = auth.uid());
+create policy "edit own" on profiles for update using (id = auth.uid()) with check (id = auth.uid());
+
+create policy "members read" on groups for select using (is_member(id));
+create policy "admins reset invite" on groups for update using (is_group_admin(id)) with check (is_group_admin(id));
+
+create policy "members read" on group_members for select using (is_member(group_id));
+-- The check only passes for is_admin = true: promotion, never demotion.
+create policy "admins promote" on group_members for update using (is_group_admin(group_id)) with check (is_admin);
+
+create policy "members and link read" on nights for select using (is_member(group_id) or id = request_night());
+
+create policy "members and link read" on night_admins for select
+  using (is_member(night_group(night_id)) or night_id = request_night());
+create policy "admins appoint members" on night_admins for insert
+  with check (is_night_admin(night_id) and is_member(night_group(night_id), user_id));
+create policy "admins unappoint" on night_admins for delete using (is_night_admin(night_id));
+
+create policy "members and link read" on players for select
+  using (is_member(night_group(night_id)) or night_id = request_night());
+create policy "admins edit while open" on players for all
+  using (is_night_admin(night_id) and exists (select 1 from nights n where n.id = night_id and n.closed_at is null))
+  with check (is_night_admin(night_id) and exists (select 1 from nights n where n.id = night_id and n.closed_at is null)
+    and (user_id is null or is_member(night_group(night_id), user_id)));
+
+-- Supabase grants everything on new tables by default; start from nothing so the column grants below mean something.
+revoke all on profiles, groups, group_members, nights, night_admins, players from anon, authenticated;
+grant select on nights, night_admins, players to anon, authenticated;
+grant select on profiles, groups, group_members to authenticated;
+grant insert (id, name, avatar), update (name, avatar) on profiles to authenticated;
+grant update (invite_code) on groups to authenticated;
+grant update (is_admin) on group_members to authenticated;
+grant insert, delete on night_admins to authenticated;
+grant insert, update, delete on players to authenticated;
+
+create or replace function create_group(p_name text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  insert into groups (name) values (p_name) returning id into v_id;
+  insert into group_members values (v_id, auth.uid(), true);
+  return v_id;
+end $$;
+
+create or replace function join_group(p_code uuid) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  select id into v_id from groups where invite_code = p_code;
+  if v_id is null then raise exception 'ההזמנה כבר לא בתוקף'; end if;
+  insert into group_members (group_id, user_id) values (v_id, auth.uid()) on conflict do nothing;
+  return v_id;
+end $$;
+
+-- A night invite: joins the night's group and, while the night is open, seats the newcomer.
+-- A name already taken at the table leaves them unseated, for an admin to seat under another name.
+create or replace function join_night(p_code uuid, p_night uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare v_group uuid := join_group(p_code);
+begin
+  if not exists (select 1 from nights where id = p_night and group_id = v_group and closed_at is null) then return; end if;
+  insert into players (night_id, user_id, name, avatar, buy_ins)
+    select p_night, id, name, avatar, 1 from profiles where id = auth.uid()
+    on conflict do nothing;
+end $$;
+
+-- Whoever starts the night is seated and is its first admin.
+create or replace function create_night(p_group uuid, p_name text, p_hand_value numeric) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  if not is_member(p_group) then raise exception 'הקבוצה לא נמצאה'; end if;
+  insert into nights (group_id, name, hand_value) values (p_group, p_name, p_hand_value) returning id into v_id;
+  insert into night_admins values (v_id, auth.uid());
+  insert into players (night_id, user_id, name, avatar, buy_ins)
+    select v_id, id, name, avatar, 1 from profiles where id = auth.uid();
+  return v_id;
+end $$;
+
+create or replace function set_closed(p_night uuid, p_closed boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_night_admin(p_night) then raise exception 'רק מנהל של הערב יכול לעשות את זה'; end if;
+  if p_closed then
+    if (select count(*) < 2 or count(*) filter (where buy_ins is null or final_hands is null) > 0
+        from players where night_id = p_night) then
+      raise exception 'לא כל השחקנים עדכנו ערימה סופית';
+    end if;
+    if (select sum(final_hands - buy_ins) <> 0 from players where night_id = p_night) then
+      raise exception 'הצ׳יפים לא מתאזנים';
+    end if;
+  end if;
+  update nights set closed_at = case when p_closed then now() end where id = p_night;
+end $$;
+
+revoke execute on function create_group(text), join_group(uuid), join_night(uuid, uuid), create_night(uuid, text, numeric), set_closed(uuid, boolean) from public, anon;
+grant execute on function create_group(text), join_group(uuid), join_night(uuid, uuid), create_night(uuid, text, numeric), set_closed(uuid, boolean) to authenticated;
