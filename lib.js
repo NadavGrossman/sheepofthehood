@@ -25,7 +25,8 @@ const withNight = (url, init = {}) => {
   return fetch(url, { ...init, headers });
 };
 export const db = createClient('https://YOUR-PROJECT.supabase.co', 'sb_publishable_...',
-  { global: { fetch: withNight } });
+  // No cross-tab lock: a frozen background tab can hold it forever, leaving every new page stuck on the loader.
+  { global: { fetch: withNight }, auth: { lock: (name, timeout, fn) => fn() } });
 
 export const user = (await db.auth.getSession()).data.session?.user ?? null;
 // Coming back to the same address is what carries an invite or a night link through the Google round trip.

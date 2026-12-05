@@ -86,8 +86,8 @@ async function openHome() {
     ? groups.map((g) => {
         const total = stats(seats.filter((r) => r.nights.group_id === g.id))[0]?.total ?? 0;
         return h('li', {}, h('a', { className: 'flex items-center gap-3 p-4 bg-base-100 rounded-box shadow-xl', href: '?g=' + g.id },
-          h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate text-lg' }, g.name), money(signed(total), 'font-bold ' + tone(total)),
-          h('span', { className: 'text-2xl leading-none opacity-50', ariaHidden: 'true' }, '‹')));
+          h('span', { className: 'text-2xl leading-none opacity-50', ariaHidden: 'true' }, '›'),
+          h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate text-lg' }, g.name), money(signed(total), 'font-bold ' + tone(total))));
       })
     : [h('li', { className: 'text-center text-neutral/70 py-3' }, 'עוד אין קבוצות.')]));
   tabs($('me'));
