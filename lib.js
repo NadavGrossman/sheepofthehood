@@ -1,6 +1,5 @@
 // What every screen shares: the database client, who is signed in, the page chrome and the two dialogs.
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
-import QRCode from 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm';
+import './vendor/supabase.js';
 import { avatar, randomCode } from './avatars.js';
 import { PEEKERS } from './peekers.js';
 
@@ -22,24 +21,26 @@ const withNight = (url, init = {}) => {
   if (!nightId || !String(url).includes('/rest/v1/')) return fetch(url, init);
   const headers = new Headers(init.headers);
   headers.set('x-night', nightId);
-  return fetch(url, { ...init, headers });
+  // keepalive lets a save that goes out as the page closes still arrive.
+  return fetch(url, { ...init, headers, keepalive: true });
 };
-export const db = createClient('https://YOUR-PROJECT.supabase.co', 'sb_publishable_...',
+export const db = self.supabase.createClient('https://YOUR-PROJECT.supabase.co', 'sb_publishable_...',
   // No cross-tab lock: a frozen background tab can hold it forever, leaving every new page stuck on the loader.
   { global: { fetch: withNight }, auth: { lock: (name, timeout, fn) => fn() } });
 
 export const user = (await db.auth.getSession()).data.session?.user ?? null;
 // Coming back to the same address is what carries an invite or a night link through the Google round trip.
 export const signIn = () => db.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href.split('#')[0] } });
-export const signOut = async () => { await db.auth.signOut(); sessionStorage.clear(); location.href = './'; };
+export const signOut = async () => { await db.auth.signOut(); forget(); location.href = './'; };
 
-// Shown at once from this tab's last page, and refreshed in the background for the next one.
+// Shown at once from this browser's last page, and refreshed in the background for the next one.
 const remembered = (key, load) => {
-  const fresh = load().then((v) => { if (v) sessionStorage[key] = JSON.stringify(v); return v; });
-  return sessionStorage[key] ? JSON.parse(sessionStorage[key]) : fresh;
+  const fresh = load().then((v) => { if (v) localStorage[key] = JSON.stringify([user.id, v]); return v; });
+  const [uid, v] = JSON.parse(localStorage[key] ?? '[]');
+  return uid === user.id ? v : fresh;
 };
 // Call after changing the profile or the group list, so the next page doesn't show the old one.
-export const forget = () => sessionStorage.clear();
+export const forget = () => { sessionStorage.clear(); localStorage.removeItem('profile'); localStorage.removeItem('groups'); };
 
 // profile: everyone signed in has one from their first visit, so member lists and stats never meet a nameless user.
 // groups: the signed-in user's groups, for the side panel and the home list.
@@ -109,7 +110,8 @@ peeker.onclick = () => {
 
 export function shareLink(title, url) {
   $('inviteTitle').textContent = title;
-  QRCode.toCanvas($('qr'), url, { width: 260, margin: 1 });
+  // Only sharing needs the QR library, so it stays off every other page load.
+  import('https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm').then((qr) => qr.default.toCanvas($('qr'), url, { width: 260, margin: 1 }));
   $('copy').textContent = 'העתקה';
   $('copy').onclick = async () => { await navigator.clipboard.writeText(url); $('copy').textContent = 'הועתק ✓'; };
   $('inviteDlg').showModal();

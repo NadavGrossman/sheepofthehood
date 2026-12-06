@@ -8,18 +8,17 @@ const handsText = (n) => (n === 1 ? 'יד אחת' : `${n} ידיים`);
 const link = () => `${location.origin}${location.pathname}?n=${nightId}`;
 const joinCode = params.get('join'), JOINING = 'joining';
 // members stays empty for anyone outside the group: the database only lists a group to its own members.
-let night, players = [], members = [], nightAdmins = new Set(), selected = null, writes = 0, pending = 0, leaving = null;
+let night, players = [], members = [], inviteCode, nightAdmins = new Set(), selected = null, writes = 0, leaving = null;
 let listView = location.hash === '#list';
 
 if (nightId) openNight();
 
 async function openNight() {
-  $('inviteBtn').onclick = () => shareLink('צפייה בערב', link());
+  // Members share the link that also lets the visitor join; everyone else can only pass on the view link.
+  $('inviteBtn').onclick = () => (inviteCode ? shareLink('הזמנה לערב', `${link()}&join=${inviteCode}`) : shareLink('צפייה בערב', link()));
   $('viewBtn').onclick = () => { listView = !listView; history.replaceState(null, '', listView ? '#list' : location.pathname + location.search); render(); };
   wireAdd();
   $('joinNight').onclick = joinNight;
-  // Back from signing in to take a seat: carry on where the visitor left off.
-  if (user && sessionStorage[JOINING]) joinNight();
   $('close').onclick = () => setClosed(true);
   $('reopen').onclick = () => setClosed(false);
 
@@ -64,27 +63,18 @@ async function openNight() {
   };
   $('list').onchange = (e) => {
     const li = e.target.closest('li'), p = players.find((p) => p.id === li.dataset.id);
-    if (e.target.value !== '' && seated(p) && blockLeave(p)) { delete li.dataset.final; return render(); }
     const patch = finalPatch(p, e.target.value);
     render();
     save(p.id, patch);
   };
 
-  await load();
+  // Back from signing in to take a seat: carry on where the visitor left off.
+  if (user && sessionStorage[JOINING]) await joinNight(); else await load();
   if (!night) return;
-  if (user) {
-    const [m, g] = await Promise.all([
-      db.from('group_members').select('user_id, is_admin, profiles(name, avatar)').eq('group_id', night.group_id),
-      db.from('groups').select('invite_code').eq('id', night.group_id).maybeSingle(),
-    ]);
-    members = m.data ?? [];
-    if (members.length) { $('back').href = '?g=' + night.group_id; $('back').hidden = false; }
-    // Members share the link that also lets the visitor join; everyone else can only pass on the view link.
-    if (g.data) $('inviteBtn').onclick = () => shareLink('הזמנה לערב', `${link()}&join=${g.data.invite_code}`);
-    render();
-  }
   // shortcut: 5s polling instead of realtime, which can't see the x-night header the public link relies on.
-  document.addEventListener('visibilitychange', () => document.hidden || load());
+  // Leaving the page sends whatever is still waiting, so a tap right before the back arrow isn't lost.
+  document.addEventListener('visibilitychange', () => (document.hidden ? flush() : load()));
+  addEventListener('pagehide', flush);
   setInterval(() => document.hidden || load(), 5000);
 }
 
@@ -111,11 +101,37 @@ function bump(p, step) {
   save(p.id, { buy_ins: p.buy_ins });
 }
 
-async function save(id, patch) {
-  writes++; pending++;
-  const { error } = await db.from('players').update(patch).eq('id', id);
-  pending--;
-  fail(error);
+// Taps pile up per player and go out as one write; a dropped connection retries instead of interrupting the game.
+const queue = new Map();
+let sending = false;
+function save(id, patch) {
+  writes++;
+  queue.set(id, { ...queue.get(id), ...patch });
+  // The night can't be ended on numbers the server hasn't got yet; the reload after the flush turns this back on.
+  $('close').disabled = true;
+  clearTimeout(save.timer);
+  save.timer = setTimeout(flush, 400);
+}
+
+async function flush() {
+  clearTimeout(save.timer);
+  if (sending) return;
+  sending = true;
+  while (queue.size) {
+    const [id, patch] = queue.entries().next().value;
+    queue.delete(id);
+    const { error, status } = await db.from('players').update(patch).eq('id', id);
+    // No status means the request never arrived: keep the change, newer taps winning, and try again.
+    if (error && !status) {
+      queue.set(id, { ...patch, ...queue.get(id) });
+      $('unsaved').hidden = false;
+      await new Promise((r) => setTimeout(r, 2000));
+    } else fail(error);
+  }
+  sending = false;
+  $('unsaved').hidden = true;
+  // Counts as a write so a refresh that started before the save landed can't put the old numbers back.
+  writes++;
   load();
 }
 
@@ -206,16 +222,21 @@ function wireAdd() {
 
 async function load() {
   const w = writes;
-  const [n, p, a] = await Promise.all([
-    db.from('nights').select().eq('id', nightId).maybeSingle(),
-    db.from('players').select().eq('night_id', nightId).order('name'),
-    db.from('night_admins').select('user_id').eq('night_id', nightId),
-  ]);
-  $('night').hidden = $('inviteBtn').hidden = !n.data;
-  $('missing').hidden = !!n.data;
+  // One request for the whole screen. Visitors may not read groups at all; a signed-in outsider just gets none back.
+  const { data, error, status } = await db.from('nights')
+    .select('*, players(*), night_admins(user_id)' + (user ? ', groups(invite_code, group_members(user_id, is_admin, profiles(name, avatar)))' : ''))
+    .eq('id', nightId).order('name', { referencedTable: 'players' }).maybeSingle();
+  // A refresh that failed on the way leaves the screen as it is; the next one catches up.
+  if (error && night) return;
+  if (error && !status) { $('stuck').hidden = false; return; }
+  $('night').hidden = $('inviteBtn').hidden = !data;
+  $('missing').hidden = !!data;
   // A fetch that raced a tap would put the old count back for a moment; the save's own reload follows.
-  if (!n.data || w !== writes || pending) return;
-  night = n.data; players = p.data ?? []; nightAdmins = new Set((a.data ?? []).map((r) => r.user_id));
+  if (!data || w !== writes || queue.size || sending) return;
+  night = data; players = data.players; nightAdmins = new Set(data.night_admins.map((r) => r.user_id));
+  members = data.groups?.group_members ?? []; inviteCode = data.groups?.invite_code;
+  $('back').href = '?g=' + night.group_id;
+  $('back').hidden = !members.length;
   render();
 }
 
@@ -267,7 +288,7 @@ function render() {
   $('wa').hidden = !closed;
   $('wa').href = 'https://wa.me/?text=' + encodeURIComponent(summary(night, players, link()));
   $('close').hidden = closed || players.length < 2 || !boss;
-  $('close').disabled = !ready;
+  $('close').disabled = !ready || queue.size > 0 || sending;
   $('reopen').hidden = !closed || !boss;
 }
 

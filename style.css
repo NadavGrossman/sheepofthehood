@@ -48,6 +48,8 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 #loader span { animation: hop .3s ease-in-out infinite alternate; }
 #loader span + span { animation-delay: .15s; }
 main:has(> :not(#loader):not([hidden])) > #loader { display: none; }
+/* The stalled-page notice only counts while nothing else has shown up. */
+main:has(> :not(#loader):not(#stuck):not([hidden])) > #stuck { display: none; }
 @keyframes chase { from { transform: translateX(45%); } to { transform: translateX(-45%); } }
 @keyframes hop { to { transform: translateY(-14px); } }
 /* A row that slides left to uncover its delete button. Left-to-right inside, so the button waits past the right edge. */

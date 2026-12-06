@@ -7,19 +7,17 @@
 <title>כבש והשכונה</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐑</text></svg>">
 <link rel="preconnect" href="https://YOUR-PROJECT.supabase.co" crossorigin>
-<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="modulepreload" href="lib.js">
+<link rel="modulepreload" href="vendor/supabase.js">
 <link rel="modulepreload" href="avatars.js">
 <link rel="modulepreload" href="peekers.js">
 <link rel="modulepreload" href="settle.js">
 <link rel="modulepreload" href="stats.js">
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm">
-<link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap" rel="stylesheet">
-<!-- Theme and components: daisyUI "retro" (MIT) on Tailwind. style.css only adds the poker table. -->
-<link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet">
-<script src="https://cdn.tailwindcss.com/3.4.5"></script>
+<!-- Everything the first paint needs is local; the font arrives late without holding the page. -->
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<!-- Theme and components: daisyUI "retro" (MIT) on Tailwind, built into tw.css by `npm run css`. style.css only adds the poker table. -->
+<link rel="stylesheet" href="tw.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -145,6 +143,7 @@
   <section id="night" hidden>
     <div id="tableView">
       <p id="status" class="alert alert-error justify-center text-center py-2 text-sm font-medium shadow" role="status"></p>
+      <p id="unsaved" class="alert alert-warning justify-center text-center py-2 mb-2 text-sm font-medium shadow" role="status" hidden>לא נשמר, מנסה שוב…</p>
 
       <div id="seatView">
       <div class="table-wrap">
@@ -183,7 +182,17 @@
   </section>
 
   <p id="missing" class="alert justify-center" hidden>לא נמצא. <a class="link" href="./">בית</a></p>
+  <p id="stuck" class="alert justify-center" hidden><span>הטעינה נתקעה. <a class="link" href="">לנסות שוב</a> · <a class="link" href="./">בית</a></span></p>
 </main>
+<script>
+// The fallback every link shares: a crash or a 10s stall before any screen shows swaps the loader for a way out.
+{
+  const stuck = (e) => { if (!e || e.target === window || e.target.tagName === 'SCRIPT') document.getElementById('stuck').hidden = false; };
+  addEventListener('error', stuck, true);
+  addEventListener('unhandledrejection', stuck);
+  setTimeout(stuck, 10000);
+}
+</script>
 </div>
 
 <div class="drawer-side z-20">

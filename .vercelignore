@@ -2,3 +2,8 @@ schema.sql
 schema.test.sql
 *.test.js
 .claude
+node_modules
+package.json
+package-lock.json
+tailwind.config.js
+tw.src.css
