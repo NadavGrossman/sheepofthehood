@@ -1,5 +1,6 @@
 // What every screen shares: the database client, who is signed in, the page chrome and the two dialogs.
 import './vendor/supabase.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { avatar, randomCode } from './avatars.js';
 import { PEEKERS } from './peekers.js';
 
@@ -24,7 +25,7 @@ const withNight = (url, init = {}) => {
   // keepalive lets a save that goes out as the page closes still arrive.
   return fetch(url, { ...init, headers, keepalive: true });
 };
-export const db = self.supabase.createClient('https://YOUR-PROJECT.supabase.co', 'sb_publishable_...',
+export const db = self.supabase.createClient(SUPABASE_URL, SUPABASE_KEY,
   // No cross-tab lock: a frozen background tab can hold it forever, leaving every new page stuck on the loader.
   { global: { fetch: withNight }, auth: { lock: (name, timeout, fn) => fn() } });
 
