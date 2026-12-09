@@ -117,6 +117,7 @@ export function shareLink(title, url) {
   $('copy').onclick = async () => { await navigator.clipboard.writeText(url); $('copy').textContent = 'הועתק ✓'; };
   $('inviteDlg').showModal();
 }
+$('navInvite').onclick = () => { $('nav').checked = false; shareLink('הזמנה לכבש והשכונה', location.origin + location.pathname); };
 
 // The name + sheep dialog. `keep` puts a current sheep first in the picker; onSubmit returning false keeps it open.
 export function askSheep({ title, go, name = '', keep, onSubmit }) {
