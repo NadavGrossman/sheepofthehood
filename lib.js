@@ -109,12 +109,24 @@ peeker.onclick = () => {
   peeker.t = setTimeout(() => peeker.classList.remove('out'), 3200);
 };
 
-export function shareLink(title, url) {
+const copies = (btn, text, label) => {
+  btn.textContent = label;
+  btn.onclick = async () => { await navigator.clipboard.writeText(text); btn.textContent = 'הועתק ✓'; };
+};
+// A group's invite code, for typing into "join an existing group" instead of following the link.
+export function codeBox(code) {
+  const btn = h('button', { type: 'button', className: 'btn btn-sm btn-outline' });
+  copies(btn, code, 'העתקת קוד');
+  return h('div', { className: 'flex flex-col items-center gap-2 text-center' }, h('b', {}, 'קוד קבוצה'),
+    h('code', { dir: 'ltr', className: 'text-sm break-all select-all' }, code), btn);
+}
+
+export function shareLink(title, url, code) {
   $('inviteTitle').textContent = title;
   // Only sharing needs the QR library, so it stays off every other page load.
   import('https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm').then((qr) => qr.default.toCanvas($('qr'), url, { width: 260, margin: 1 }));
-  $('copy').textContent = 'העתקה';
-  $('copy').onclick = async () => { await navigator.clipboard.writeText(url); $('copy').textContent = 'הועתק ✓'; };
+  copies($('copy'), url, 'העתקת קישור');
+  $('inviteCode').replaceChildren(...(code ? [codeBox(code)] : []));
   $('inviteDlg').showModal();
 }
 $('navInvite').onclick = () => { $('nav').checked = false; shareLink('הזמנה לכבש והשכונה', location.origin + location.pathname); };

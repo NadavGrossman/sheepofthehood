@@ -2,6 +2,8 @@
 :root { --teal: #7d9ea6; --felt: #4f8079; --felt-deep: #2f5a55; --rail: #b9652e; --rail-deep: #7d3f18; }
 body { min-height: 100vh; background: var(--teal); font-family: Rubik, system-ui, -apple-system, 'Segoe UI', sans-serif; }
 [hidden] { display: none !important; }
+/* dir=auto reads an empty box as left-to-right, which would park the placeholder and caret on the wrong side. */
+input[dir=auto] { text-align: right; }
 input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 

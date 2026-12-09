@@ -1,5 +1,5 @@
 // Everything outside a night: welcome, home, settings, joining by invite, and one group's page.
-import { $, h, fail, money, signed, tone, face, missing, page, forget, tabs, swipeRow, db, user, profile, groups, params, nightId, signIn, askSheep, shareLink } from './lib.js';
+import { $, h, fail, money, signed, tone, face, missing, page, forget, tabs, swipeRow, db, user, profile, groups, params, nightId, signIn, askSheep, shareLink, codeBox } from './lib.js';
 import { avatar } from './avatars.js';
 import { stats } from './stats.js';
 import { net } from './settle.js';
@@ -73,7 +73,13 @@ async function openHome() {
   $('meCard').append(face(profile.avatar, 'w-14'), h('b', { dir: 'auto', className: 'truncate text-2xl font-black text-neutral' }, profile.name));
   $('inviteBtn').hidden = false;
   $('inviteBtn').onclick = () => $('navInvite').click();
-  $('addGroup').onclick = () => $('groupDlg').showModal();
+  const forms = [$('joinGroup'), $('newGroup')];
+  $('addGroup').onclick = () => { $('groupChoice').hidden = false; for (const f of forms) f.hidden = true; $('groupDlg').showModal(); };
+  const choose = (form) => () => { $('groupChoice').hidden = true; form.hidden = false; form.elements[0].focus(); };
+  $('joinExisting').onclick = choose(forms[0]);
+  $('createNew').onclick = choose(forms[1]);
+  // A pasted invite link works as well as the bare code.
+  forms[0].onsubmit = (e) => { e.preventDefault(); location.href = '?join=' + encodeURIComponent(e.target.code.value.split('join=').pop().trim()); };
   $('addGroup').classList.toggle('btn-accent', !groups.length);
   $('newGroup').onsubmit = async (e) => {
     e.preventDefault();
@@ -131,7 +137,8 @@ async function openGroup() {
   $('settingsTab').hidden = !admin;
   tabs($('group'));
 
-  const invite = () => shareLink('הזמנה לקבוצה', `${location.origin}${location.pathname}?join=${g.invite_code}`);
+  const invite = () => shareLink('הזמנה לקבוצה', `${location.origin}${location.pathname}?join=${g.invite_code}`, g.invite_code);
+  $('groupCode').replaceChildren(codeBox(g.invite_code));
   $('inviteBtn').onclick = $('addMember').onclick = invite;
   $('resetInvite').onclick = async () => {
     if (!confirm('הקישור הישן יפסיק לעבוד. להחליף?')) return;

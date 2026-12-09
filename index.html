@@ -136,6 +136,7 @@
           <button class="btn btn-accent btn-lg btn-block">שמירה</button>
         </div>
       </form>
+      <div id="groupCode" class="card bg-base-100 shadow-xl p-5"></div>
       <button type="button" id="resetInvite" class="btn btn-ghost btn-block text-error">קישור הזמנה חדש</button>
     </div>
   </section>
@@ -219,6 +220,7 @@
     <h2 id="inviteTitle" class="text-2xl font-black mb-4"></h2>
     <canvas id="qr" class="mx-auto mb-4 rounded-box" aria-label="קוד QR של הקישור"></canvas>
     <button id="copy" class="btn btn-outline btn-block"></button>
+    <div id="inviteCode" class="mt-4"></div>
   </div>
   <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
 </dialog>
@@ -263,7 +265,15 @@
   <div class="modal-box">
     <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
     <h2 class="text-2xl font-black mb-4">קבוצה חדשה</h2>
-    <form id="newGroup" class="flex flex-col gap-4">
+    <div id="groupChoice" class="flex flex-col gap-3">
+      <button type="button" id="joinExisting" class="btn btn-lg btn-block">הצטרף לקבוצה קיימת</button>
+      <button type="button" id="createNew" class="btn btn-accent btn-lg btn-block">צור קבוצה חדשה</button>
+    </div>
+    <form id="joinGroup" class="flex flex-col gap-4" hidden>
+      <input name="code" class="input input-bordered input-lg" required dir="auto" autocomplete="off" placeholder="קוד קבוצה" aria-label="קוד קבוצה">
+      <button class="btn btn-accent btn-lg btn-block">הצטרפות</button>
+    </form>
+    <form id="newGroup" class="flex flex-col gap-4" hidden>
       <input name="name" class="input input-bordered input-lg" required maxlength="60" dir="auto" placeholder="שם" aria-label="שם הקבוצה">
       <button class="btn btn-accent btn-lg btn-block">יצירה</button>
     </form>
