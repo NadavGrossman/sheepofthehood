@@ -71,6 +71,8 @@ function chart(el, values) {
 
 async function openHome() {
   $('meCard').append(face(profile.avatar, 'w-14'), h('b', { dir: 'auto', className: 'truncate text-2xl font-black text-neutral' }, profile.name));
+  $('inviteBtn').hidden = false;
+  $('inviteBtn').onclick = () => $('navInvite').click();
   $('addGroup').onclick = () => $('groupDlg').showModal();
   $('addGroup').classList.toggle('btn-accent', !groups.length);
   $('newGroup').onsubmit = async (e) => {
