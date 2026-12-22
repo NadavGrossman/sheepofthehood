@@ -192,9 +192,11 @@
 <script>
 // The fallback every link shares: a crash or a 10s stall before any screen shows swaps the loader for a way out.
 {
-  const stuck = (e) => { if (!e || e.target === window || e.target.tagName === 'SCRIPT') document.getElementById('stuck').hidden = false; };
-  addEventListener('error', stuck, true);
-  addEventListener('unhandledrejection', stuck);
+  const stuck = () => { document.getElementById('stuck').hidden = false; };
+  // A crash waits 3s for the screen: stray errors (an extension, one flaky request) also fire on pages that then load fine.
+  const crash = (e) => { if (e.target === window || e.target.tagName === 'SCRIPT') setTimeout(stuck, 3000); };
+  addEventListener('error', crash, true);
+  addEventListener('unhandledrejection', crash);
   setTimeout(stuck, 10000);
 }
 </script>
