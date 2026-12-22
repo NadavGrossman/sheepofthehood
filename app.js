@@ -1,5 +1,5 @@
 // The night screen: the table, its tallies and the settle-up.
-import { settle, gap, net, allSubmitted, summary } from './settle.js';
+import { settle, split, gap, net, allSubmitted, summary } from './settle.js';
 import { avatar, randomCode } from './avatars.js';
 import { $, h, fail, money, signed, tone, face, page, forget, db, user, params, nightId, signIn, shareLink } from './lib.js';
 
@@ -8,16 +8,44 @@ const handsText = (n) => (n === 1 ? 'יד אחת' : `${n} ידיים`);
 const link = () => `${location.origin}${location.pathname}?n=${nightId}`;
 const joinCode = params.get('join'), JOINING = 'joining';
 // members stays empty for anyone outside the group: the database only lists a group to its own members.
-let night, players = [], members = [], inviteCode, nightAdmins = new Set(), selected = null, writes = 0, leaving = null;
+let night, players = [], food = [], members = [], inviteCode, nightAdmins = new Set(), selected = null, writes = 0, leaving = null;
 let listView = location.hash === '#list';
 
 if (nightId) openNight();
+
+// Motion on the table. These run from script, so the reduced-motion rule in style.css doesn't reach them.
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function countTo(el, to) {
+  const from = Number(el.dataset.v ?? to), t0 = performance.now();
+  el.dataset.v = to;
+  cancelAnimationFrame(el.raf);
+  const tick = (t) => {
+    const k = calm || from === to ? 1 : Math.min(1, (t - t0) / 400);
+    el.textContent = (k < 1 ? Math.round(from + (to - from) * k) : to) + '₪';
+    if (k < 1) el.raf = requestAnimationFrame(tick);
+  };
+  tick(t0);
+}
+// `what` leaves from `from` and fades on its way to `to`; both are { left, top } inside the table.
+function fly(what, from, to, ms) {
+  if (calm) return;
+  const el = h('span', { className: 'fly', ariaHidden: 'true' }, what);
+  $('seats').append(el);
+  el.animate([{ ...from, opacity: 1 }, { ...to, opacity: 0 }], { duration: ms, easing: 'ease-in' }).onfinish = () => el.remove();
+}
+const MIDDLE = { left: '50%', top: '50%' };
+const celebrate = () => ['🐑', '🪙', '🐑', '🪙', '🐑', '🪙', '🐑', '🪙'].forEach((e, i, all) => {
+  const a = (i * 2 * Math.PI) / all.length;
+  fly(e, MIDDLE, { left: 50 + 48 * Math.cos(a) + '%', top: 50 + 48 * Math.sin(a) + '%' }, 900);
+});
+let wasClosed;
 
 async function openNight() {
   // Members share the link that also lets the visitor join; everyone else can only pass on the view link.
   $('inviteBtn').onclick = () => (inviteCode ? shareLink('הזמנה לערב', `${link()}&join=${inviteCode}`) : shareLink('צפייה בערב', link()));
   $('viewBtn').onclick = () => { listView = !listView; history.replaceState(null, '', listView ? '#list' : location.pathname + location.search); render(); };
   wireAdd();
+  wireFood();
   $('joinNight').onclick = joinNight;
   $('close').onclick = () => setClosed(true);
   $('reopen').onclick = () => setClosed(false);
@@ -43,7 +71,7 @@ async function openNight() {
     } else if (e.target.closest('.done')) {
       selected = null;
       render();
-    } else if (e.target.closest('.remove') && !blockLeave(p) && confirm(`להסיר את ${p.name}?`)) {
+    } else if (e.target.closest('.remove') && !blockLeave(p) && !blockFed(p) && confirm(`להסיר את ${p.name}?`)) {
       fail((await db.from('players').delete().eq('id', p.id)).error);
       load();
     }
@@ -90,12 +118,19 @@ function blockLeave(p) {
   if (stuck) alert('קודם ממנים מנהל אחר');
   return stuck;
 }
+// The database refuses too: a share with no seat behind it would leave the order's total short.
+function blockFed(p) {
+  const fed = food.some((f) => f.payer_id === p.id || f.player_id === p.id);
+  if (fed) alert('קודם מוחקים את הזמנות האוכל שלו');
+  return fed;
+}
 const finalPatch = (p, v) => {
   p.final_hands = v === '' ? null : Number(v);
   return { final_hands: p.final_hands };
 };
 
 function bump(p, step) {
+  navigator.vibrate?.(10);
   p.buy_ins = Math.max(0, (p.buy_ins ?? 0) + Number(step));
   render();
   save(p.id, { buy_ins: p.buy_ins });
@@ -220,11 +255,88 @@ function wireAdd() {
   };
 }
 
+// The food dialog: who paid, how much, and who shares it. Equal shares unless the switch is off, then an amount each.
+let eats = [];
+// One share per ticked player, in the order of the list.
+function shares() {
+  const f = $('food'), on = eats.filter((e) => e.on);
+  const amounts = f.equal.checked ? split(Number(f.total.value), on.length) : on.map((e) => Number(e.amount));
+  return on.map((e, i) => ({ player_id: e.id, amount: amounts[i] }));
+}
+
+function renderEaters() {
+  const equal = $('food').equal.checked;
+  $('eaters').replaceChildren(...eats.map((e, i) => {
+    const li = h('li', { className: 'flex items-center gap-2 py-2' },
+      h('label', { className: 'flex items-center gap-2 flex-1 min-w-0 cursor-pointer' },
+        h('input', { type: 'checkbox', className: 'checkbox checkbox-accent', checked: e.on }), face(e.avatar, 'w-9'),
+        h('b', { dir: 'auto', className: 'truncate' }, e.name)),
+      equal ? money('', 'share font-bold tabular-nums')
+        : h('input', { type: 'number', inputMode: 'decimal', min: 0, step: 0.01, value: e.amount, disabled: !e.on, placeholder: '₪', ariaLabel: `הסכום של ${e.name}`,
+            className: 'input input-bordered input-sm w-20 px-1 text-center font-bold placeholder:font-normal' }));
+    li.dataset.i = i;
+    return li;
+  }));
+  refreshFood();
+}
+
+// Runs on every keystroke, so it only touches text: rebuilding the list would take the focus away.
+function refreshFood() {
+  const total = Math.round(Number($('food').total.value) * 100), rows = shares();
+  const left = total - rows.reduce((s, r) => s + Math.round(r.amount * 100), 0);
+  let k = 0;
+  eats.forEach((e, i) => {
+    const el = $('eaters').children[i].querySelector('.share');
+    if (el) el.textContent = e.on && total > 0 ? rows[k].amount + '₪' : '';
+    if (e.on) k++;
+  });
+  $('foodLeft').hidden = !(total > 0) || !left;
+  $('foodLeft').textContent = left > 0 ? `נשארו ${left / 100}₪ לחלק` : `חולקו ${-left / 100}₪ יותר מדי`;
+  $('foodGo').disabled = !(total > 0) || !rows.length || left !== 0;
+}
+
+function wireFood() {
+  const f = $('food');
+  $('addFood').onclick = () => {
+    eats = players.map(({ id, name, avatar }) => ({ id, name, avatar, on: true, amount: '' }));
+    f.reset();
+    f.payer.replaceChildren(...players.map((p) => h('option', { value: p.id, textContent: p.name })));
+    f.payer.value = (me() ?? players[0]).id;
+    renderEaters();
+    $('foodDlg').showModal();
+  };
+  f.oninput = (e) => {
+    const li = e.target.closest('li');
+    if (li && e.target.type === 'number') eats[li.dataset.i].amount = e.target.value;
+    refreshFood();
+  };
+  f.onchange = (e) => {
+    if (e.target.type !== 'checkbox') return;
+    const li = e.target.closest('li');
+    if (li) eats[li.dataset.i].on = e.target.checked;
+    renderEaters();
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const order_id = crypto.randomUUID();
+    const rows = shares().filter((s) => s.amount > 0).map((s) => ({ night_id: nightId, order_id, payer_id: f.payer.value, ...s }));
+    const { error } = await db.from('food').insert(rows);
+    await load();
+    if (fail(error)) $('foodDlg').close();
+  };
+  $('orders').onclick = async (e) => {
+    const id = e.target.closest('[data-order]')?.dataset.order;
+    if (!id || !confirm('למחוק את ההזמנה?')) return;
+    fail((await db.from('food').delete().eq('order_id', id)).error);
+    load();
+  };
+}
+
 async function load() {
   const w = writes;
   // One request for the whole screen. Visitors may not read groups at all; a signed-in outsider just gets none back.
   const { data, error, status } = await db.from('nights')
-    .select('*, players(*), night_admins(user_id)' + (user ? ', groups(invite_code, group_members(user_id, is_admin, profiles(name, avatar)))' : ''))
+    .select('*, players(*), night_admins(user_id), food(*)' + (user ? ', groups(invite_code, group_members(user_id, is_admin, profiles(name, avatar)))' : ''))
     .eq('id', nightId).order('name', { referencedTable: 'players' }).maybeSingle();
   // A refresh that failed on the way leaves the screen as it is; the next one catches up.
   if (error && night) return;
@@ -233,7 +345,7 @@ async function load() {
   $('missing').hidden = !!data;
   // A fetch that raced a tap would put the old count back for a moment; the save's own reload follows.
   if (!data || w !== writes || queue.size || sending) return;
-  night = data; players = data.players; nightAdmins = new Set(data.night_admins.map((r) => r.user_id));
+  night = data; players = data.players; food = data.food; nightAdmins = new Set(data.night_admins.map((r) => r.user_id));
   members = data.groups?.group_members ?? []; inviteCode = data.groups?.invite_code;
   $('back').href = '?g=' + night.group_id;
   $('back').hidden = !members.length;
@@ -250,10 +362,12 @@ function render() {
   if (!players.some((p) => p.id === selected)) selected = null;
 
   const g = gap(players), submitted = allSubmitted(players), ready = submitted && g === 0;
-  const transfers = ready ? settle(players, hv) : [];
+  const transfers = ready ? settle(players, hv, food) : [];
 
   const hands = players.reduce((s, p) => s + (p.buy_ins ?? 0), 0);
-  $('pot').textContent = hands * hv + '₪';
+  countTo($('pot'), hands * hv);
+  if (wasClosed === false && closed) celebrate();
+  wasClosed = closed;
   $('potSub').replaceChildren(h('b', { dir: 'auto' }, night.name), `${handsText(hands)} × `, money(hv + '₪'));
   $('seatView').hidden = listView;
   $('list').hidden = !listView || !players.length;
@@ -277,19 +391,44 @@ function render() {
   if ($('transfers').dataset.sig !== paySig) {
     $('transfers').dataset.sig = paySig;
     $('transfers').replaceChildren(...(transfers.length
-      ? transfers.map((t) => h('li', { className: 'flex items-center gap-2 py-3' },
+      ? transfers.map((t, i) => h('li', { className: 'flex items-center gap-2 py-3', style: `--i:${i}` },
           who(t.from), h('span', { className: 'opacity-60', ariaLabel: 'משלם ל' }, '←'), who(t.to),
           money(t.amount + '₪', 'badge badge-accent badge-lg font-black min-w-16')))
       : [h('li', { className: 'py-3 opacity-70' }, 'אין תשלומים.')]));
   }
 
+  renderOrders(!closed && boss);
   $('addOther').hidden = closed || !boss;
+  $('addFood').hidden = closed || !boss || players.length < 2;
   $('joinNight').hidden = closed || !!mine || !(joinCode || members.length);
   $('wa').hidden = !closed;
-  $('wa').href = 'https://wa.me/?text=' + encodeURIComponent(summary(night, players, link()));
+  $('wa').href = 'https://wa.me/?text=' + encodeURIComponent(summary(night, players, link(), food));
   $('close').hidden = closed || players.length < 2 || !boss;
   $('close').disabled = !ready || queue.size > 0 || sending;
   $('reopen').hidden = !closed || !boss;
+}
+
+// The night's food orders: who paid, the total, and each share. Whoever runs an open night can delete one.
+function renderOrders(editable) {
+  const orders = new Map();
+  for (const f of food) orders.set(f.order_id, [...(orders.get(f.order_id) ?? []), f]);
+  $('foodCard').hidden = !orders.size;
+  const sig = JSON.stringify([food, editable, players.map((p) => [p.id, p.name, p.avatar])]);
+  if ($('orders').dataset.sig === sig) return;
+  $('orders').dataset.sig = sig;
+  // No time on an order, so they keep a fixed order by id; shares follow the players' own order.
+  $('orders').replaceChildren(...[...orders].sort(([a], [b]) => a.localeCompare(b)).map(([id, rows]) => {
+    const payer = players.find((p) => p.id === rows[0].payer_id);
+    const total = rows.reduce((s, r) => s + Math.round(r.amount * 100), 0) / 100;
+    const bin = h('button', { type: 'button', className: 'btn btn-ghost btn-sm btn-circle', ariaLabel: 'מחיקת ההזמנה' }, '🗑');
+    bin.dataset.order = id;
+    return h('li', { className: 'flex items-center gap-2 py-3' },
+      face(payer.avatar, 'w-9'),
+      h('div', { className: 'flex-1 min-w-0' },
+        h('b', { dir: 'auto', className: 'block truncate' }, payer.name),
+        h('p', { className: 'text-sm opacity-70' }, players.flatMap((p) => rows.filter((r) => r.player_id === p.id).map((r) => `${p.name} ${r.amount}₪`)).join(' · '))),
+      money(total + '₪', 'badge badge-accent badge-lg font-black min-w-16'), ...(editable ? [bin] : []));
+  }));
 }
 
 function renderSeats(closed, hv, mine) {
@@ -313,6 +452,9 @@ function renderSeats(closed, hv, mine) {
   }
   order.forEach((p, i) => {
     const seat = el.children[i], sub = seat.querySelector('.plate span'), v = net(p, hv);
+    // A hand bought, here or on someone else's phone, sends a chip to the pot.
+    if (p.buy_ins > seat.dataset.b) fly(h('i', { className: 'chip' }), { left: seat.style.left, top: seat.style.top }, MIDDLE, 500);
+    seat.dataset.b = p.buy_ins ?? 0;
     seat.disabled = closed;
     seat.ariaPressed = p.id === selected;
     seat.ariaLabel = `${p.name}, ${handsText(p.buy_ins ?? 0)}`;

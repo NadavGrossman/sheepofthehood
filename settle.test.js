@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { settle, gap, allSubmitted } from './settle.js';
+import { settle, split, gap, allSubmitted } from './settle.js';
 
 const p = (name, buy_ins, final_hands) => ({ name, buy_ins, final_hands });
 
@@ -23,4 +23,17 @@ test('gap and allSubmitted', () => {
   assert.equal(allSubmitted([p('A', 1, 0), p('B', 1, null)]), false);
   assert.equal(allSubmitted([p('A', 1, 0)]), false);
   assert.equal(allSubmitted([p('A', 1, 0), p('B', 1, 2)]), true);
+});
+
+test('food shares join the poker balances in one set of transfers', () => {
+  const players = [{ id: 'a', ...p('A', 1, 2) }, { id: 'b', ...p('B', 1, 0) }, { id: 'c', ...p('C', 1, 1) }];
+  // A bought a 90₪ order for all three; A's own share cancels out.
+  const food = split(90, 3).map((amount, i) => ({ payer_id: 'a', player_id: players[i].id, amount }));
+  assert.deepEqual(settle(players, 25, food), [{ from: 'B', to: 'A', amount: 55 }, { from: 'C', to: 'A', amount: 30 }]);
+  assert.deepEqual(settle(players, 25), [{ from: 'B', to: 'A', amount: 25 }]);
+});
+
+test('an equal split hands out the odd agorot and still adds up', () => {
+  assert.deepEqual(split(100, 3), [33.34, 33.33, 33.33]);
+  assert.deepEqual(split(90, 2), [45, 45]);
 });

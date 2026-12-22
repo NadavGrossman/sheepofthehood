@@ -39,6 +39,10 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 .plate b { display: block; font-size: .78rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .plate span { display: inline-flex; align-items: center; gap: 4px; font-size: .76rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .chip { width: 11px; height: 11px; border-radius: 50%; background: oklch(var(--a)); border: 2px dashed oklch(var(--b1)); outline: 1px solid oklch(var(--a)); flex: none; }
+.fly { position: absolute; transform: translate(-50%, -50%); font-size: 1.6rem; pointer-events: none; z-index: 2; }
+.fly .chip { display: block; width: 20px; height: 20px; }
+#transfers li { animation: rise .4s ease-out both; animation-delay: calc(var(--i, 0) * 80ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 .pos { color: #2f7d4f; } .neg { color: #b3372f; }
 
 #picker .sheep { border-radius: 18px; transition: transform .12s ease; }
@@ -59,7 +63,7 @@ main:has(> :not(#loader):not(#stuck):not([hidden])) > #stuck { display: none; }
 .swipe::-webkit-scrollbar { display: none; }
 .swipe > :first-child { flex: 0 0 100%; direction: rtl; scroll-snap-align: start; }
 .swipe > .trash { flex: none; align-self: stretch; height: auto; border-radius: 0; scroll-snap-align: end; }
-#myTotal { font-size: 3rem; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+.total { display: block; font-size: 3rem; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 .actions { padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
 /* A button that can't be pressed yet stays in the flow instead of floating over the controls. */
 .actions:has(:disabled) { position: static; }
@@ -73,4 +77,6 @@ main:has(> :not(#loader):not(#stuck):not([hidden])) > #stuck { display: none; }
 #peeker.out .peek-say { opacity: 1; transform: rotate(-6deg); }
 @keyframes peek { 0%, 100% { transform: translateX(-52%) rotate(14deg); } 45% { transform: translateX(-44%) rotate(10deg); } 60% { transform: translateX(-46%) rotate(11deg); } }
 
+/* Pages cross-fade into each other instead of blinking. */
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

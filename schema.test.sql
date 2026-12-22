@@ -25,7 +25,7 @@ declare
   host uuid := '00000000-0000-0000-0000-000000000002';   -- starts the night
   member uuid := '00000000-0000-0000-0000-000000000003';
   outsider uuid := '00000000-0000-0000-0000-000000000004';
-  g uuid; other_g uuid; code uuid; n uuid;
+  g uuid; other_g uuid; code text; n uuid;
 begin
   insert into auth.users (id) values (admin), (host), (member), (outsider);
 
@@ -43,8 +43,9 @@ begin
   g := create_group('Hood');
   select invite_code into code from groups where id = g;
   perform _as(host);
-  assert _rows(format('select join_group(%L)', gen_random_uuid())) = -1, 'wrong invite code is refused';
-  assert join_group(code) = g and join_group(code) = g, 'joining is idempotent';
+  assert code ~ '^[A-HJKMNP-Z2-9]{6}$', 'the invite code is six easy characters';
+  assert _rows('select join_group(''ZZZZZ1'')') = -1, 'wrong invite code is refused';
+  assert join_group(code) = g and join_group(lower(code) || ' ') = g, 'joining is idempotent, however the code was typed';
   perform _as(member); perform join_group(code);
   assert (select count(*) from group_members where group_id = g) = 3, 'members see the member list';
   assert (select count(*) from profiles) = 3, 'members see profiles of their group only';
@@ -67,7 +68,7 @@ begin
   perform _as(outsider);
   perform join_night((select invite_code from groups where id = other_g), n);
   perform _as(member);
-  assert _rows(format('select join_night(%L, %L)', gen_random_uuid(), n)) = -1, 'night invite needs a valid code';
+  assert _rows(format('select join_night(''ZZZZZ1'', %L)', n)) = -1, 'night invite needs a valid code';
   perform join_night(code, n); perform join_night(code, n);
   assert (select count(*) from players where night_id = n and user_id = member) = 1, 'night invite seats the newcomer once';
   assert (select count(*) from players where night_id = n) = 2, 'another group''s code seats nobody';
@@ -109,6 +110,17 @@ begin
   assert _rows(format('delete from night_admins where night_id = %L and user_id = %L', n, member)) = 1, 'night admin removes an appointment';
   assert _rows('update players set final_hands = 0 where name = ''Host''') = 1, 'night admin sets a final stack';
 
+  -- Food orders: the night admin's to write, and a seat in one stays put.
+  assert _rows(format('insert into food (night_id, order_id, payer_id, player_id, amount) select %L, gen_random_uuid(), h.id, g.id, 40 from players h, players g where h.name = ''Host'' and g.name = ''Guest''', n)) = 1, 'night admin records a food order';
+  assert _rows('delete from players where name = ''Guest''') = -1, 'a seat with a food share cannot be removed';
+  perform _as(member);
+  assert _rows(format('insert into food (night_id, order_id, payer_id, player_id, amount) select %L, gen_random_uuid(), id, id, 5 from players where name = ''Member''', n)) = -1, 'member cannot record food';
+  assert _rows('delete from food') = 0, 'member cannot delete food';
+  perform _as(null, n);
+  assert (select count(*) from food) = 1, 'the link shows the food';
+  perform _as(outsider);
+  assert (select count(*) from food) = 0, 'outsider cannot see the food';
+
   -- A group admin is admin of every night.
   perform _as(admin);
   assert _rows('update players set final_hands = 1 where name = ''Guest''') = 1, 'group admin edits any night';
@@ -116,22 +128,24 @@ begin
   assert _rows('update players set final_hands = 2 where name = ''Member''') = 1;
   perform set_closed(n, true);
   assert _rows('update players set buy_ins = 9') = 0, 'a closed night is frozen';
+  assert _rows('delete from food') = 0, 'and so is its food';
   perform set_closed(n, false);
 
   -- Group roles: promotion only, and nothing else about a membership can change.
   perform _as(host);
   assert _rows(format('update group_members set is_admin = true where group_id = %L', g)) = 0, 'member cannot promote';
-  assert _rows(format('update groups set invite_code = gen_random_uuid() where id = %L', g)) = 0, 'member cannot reset the invite';
+  assert _rows(format('select reset_invite(%L)', g)) = -1, 'member cannot reset the invite';
   assert _rows(format('update groups set name = ''x'' where id = %L', g)) = 0, 'member cannot rename the group';
   perform _as(admin);
   assert _rows(format('update group_members set is_admin = true where user_id = %L', host)) = 1, 'admin promotes';
   assert _rows(format('update group_members set is_admin = false where user_id = %L', host)) = -1, 'no demotion';
   assert _rows(format('update group_members set user_id = %L where user_id = %L', outsider, member)) = -1, 'cannot swap who a membership belongs to';
   assert _rows(format('insert into group_members values (%L, %L)', g, outsider)) = -1, 'cannot add members without an invite';
-  assert _rows(format('update groups set created_at = now() where id = %L', g)) = -1, 'only name, hand value and invite code are editable';
-  assert _rows(format('update groups set invite_code = gen_random_uuid() where id = %L', g)) = 1, 'admin resets the invite';
+  assert _rows(format('update groups set created_at = now() where id = %L', g)) = -1, 'only name and hand value are editable';
+  assert _rows(format('update groups set invite_code = ''AAAAAA'' where id = %L', g)) = -1, 'nobody picks the invite code';
+  assert _rows(format('select reset_invite(%L)', g)) = 1, 'admin resets the invite';
   assert _rows(format('update groups set name = ''Hood 2'', hand_value = 50 where id = %L', g)) = 1, 'admin edits the group';
-  assert _rows(format('update groups set invite_code = gen_random_uuid() where id = %L', other_g)) = 0, 'not in someone else''s group';
+  assert _rows(format('select reset_invite(%L)', other_g)) = -1, 'not in someone else''s group';
   perform _as(outsider);
   assert _rows(format('select join_group(%L)', code)) = -1, 'the old invite stops working';
 

@@ -1,6 +1,6 @@
 -- Whole schema. Running it wipes every group and night.
-drop table if exists players, night_admins, night_secrets, nights, group_members, groups, profiles, app_config cascade;
-drop function if exists create_night(text, numeric), create_night(text, numeric, text), set_closed(uuid, uuid, boolean);
+drop table if exists food, players, night_admins, night_secrets, nights, group_members, groups, profiles, app_config cascade;
+drop function if exists create_night(text, numeric), create_night(text, numeric, text), set_closed(uuid, uuid, boolean), join_group(uuid), join_night(uuid, uuid);
 
 create table profiles (
   id uuid primary key references auth.users on delete cascade,
@@ -8,11 +8,18 @@ create table profiles (
   avatar text not null check (avatar ~ '^[0-9]{6}$')  -- six trait digits, see avatars.js
 );
 
+-- Six characters to read out or type, without the look-alikes (I L O 0 1). Drawn from a random uuid's first bytes.
+-- shortcut: about a billion codes and no rate limit on join_group; lengthen it if groups ever number in the thousands.
+create or replace function new_code() returns text language sql volatile as $$
+  select string_agg(substr('ABCDEFGHJKMNPQRSTUVWXYZ23456789', 1 + get_byte(u, i) % 31, 1), '')
+  from uuid_send(gen_random_uuid()) u, generate_series(0, 5) i
+$$;
+
 create table groups (
   id uuid primary key default gen_random_uuid(),
   name text not null check (length(name) between 1 and 60),
   hand_value numeric not null default 25 check (hand_value > 0),  -- prefilled when a night is started
-  invite_code uuid not null unique default gen_random_uuid(),
+  invite_code text not null unique default new_code(),
   created_at timestamptz not null default now()
 );
 
@@ -49,6 +56,18 @@ create table players (
   final_hands numeric check (final_hands >= 0),
   unique (night_id, name),
   unique (night_id, user_id)
+);
+
+-- One row per share of a food order; an order's total is the sum of its rows.
+-- Apart from players so the cash records stay poker only. A seat with a share can't be removed until the order is.
+create table food (
+  id uuid primary key default gen_random_uuid(),
+  night_id uuid not null references nights on delete cascade,
+  order_id uuid not null,
+  payer_id uuid not null references players,
+  player_id uuid not null references players,
+  amount numeric not null check (amount > 0),
+  unique (order_id, player_id)
 );
 
 -- Security definer so the policies below can ask these without re-entering row-level security.
@@ -91,6 +110,7 @@ alter table group_members enable row level security;
 alter table nights enable row level security;
 alter table night_admins enable row level security;
 alter table players enable row level security;
+alter table food enable row level security;
 
 create policy "read own and groupmates" on profiles for select using (id = auth.uid() or shares_group(id));
 create policy "create own" on profiles for insert with check (id = auth.uid());
@@ -121,16 +141,24 @@ create policy "admins edit while open" on players for all
   with check (is_night_admin(night_id) and exists (select 1 from nights n where n.id = night_id and n.closed_at is null)
     and (user_id is null or is_member(night_group(night_id), user_id)));
 
+create policy "members and link read" on food for select
+  using (is_member(night_group(night_id)) or night_id = request_night());
+create policy "admins edit while open" on food for all
+  using (is_night_admin(night_id) and exists (select 1 from nights n where n.id = night_id and n.closed_at is null))
+  with check (is_night_admin(night_id) and exists (select 1 from nights n where n.id = night_id and n.closed_at is null)
+    and not exists (select 1 from players p where p.id in (payer_id, player_id) and p.night_id <> food.night_id));
+
 -- Supabase grants everything on new tables by default; start from nothing so the column grants below mean something.
-revoke all on profiles, groups, group_members, nights, night_admins, players from anon, authenticated;
-grant select on nights, night_admins, players to anon, authenticated;
+revoke all on profiles, groups, group_members, nights, night_admins, players, food from anon, authenticated;
+grant select on nights, night_admins, players, food to anon, authenticated;
 grant select on profiles, groups, group_members to authenticated;
 grant insert (id, name, avatar), update (name, avatar) on profiles to authenticated;
-grant update (name, hand_value, invite_code) on groups to authenticated;
+grant update (name, hand_value) on groups to authenticated;
 grant update (is_admin) on group_members to authenticated;
 grant insert, delete on night_admins to authenticated;
 grant delete on nights, group_members to authenticated;
 grant insert, update, delete on players to authenticated;
+grant insert, delete on food to authenticated;
 
 create or replace function create_group(p_name text) returns uuid
 language plpgsql security definer set search_path = public as $$
@@ -141,11 +169,18 @@ begin
   return v_id;
 end $$;
 
-create or replace function join_group(p_code uuid) returns uuid
+create or replace function reset_invite(p_group uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_group_admin(p_group) then raise exception 'רק מנהל של הקבוצה יכול לעשות את זה'; end if;
+  update groups set invite_code = new_code() where id = p_group;
+end $$;
+
+create or replace function join_group(p_code text) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare v_id uuid;
 begin
-  select id into v_id from groups where invite_code = p_code;
+  select id into v_id from groups where invite_code = upper(trim(p_code));
   if v_id is null then raise exception 'ההזמנה כבר לא בתוקף'; end if;
   insert into group_members (group_id, user_id) values (v_id, auth.uid()) on conflict do nothing;
   return v_id;
@@ -153,7 +188,7 @@ end $$;
 
 -- Taking a seat yourself: group members can, and so can anyone holding the group's invite code, who joins the group first.
 -- A name already at the table gets a number after it, as in the add-players dialog.
-create or replace function join_night(p_code uuid, p_night uuid) returns void
+create or replace function join_night(p_code text, p_night uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare v_group uuid := night_group(p_night); v_name text; v_base text; v_avatar text; v_i int := 1;
 begin
@@ -199,5 +234,5 @@ begin
   update nights set closed_at = case when p_closed then now() end where id = p_night;
 end $$;
 
-revoke execute on function create_group(text), join_group(uuid), join_night(uuid, uuid), create_night(uuid, text, numeric), set_closed(uuid, boolean) from public, anon;
-grant execute on function create_group(text), join_group(uuid), join_night(uuid, uuid), create_night(uuid, text, numeric), set_closed(uuid, boolean) to authenticated;
+revoke execute on function create_group(text), reset_invite(uuid), join_group(text), join_night(text, uuid), create_night(uuid, text, numeric), set_closed(uuid, boolean) from public, anon;
+grant execute on function create_group(text), reset_invite(uuid), join_group(text), join_night(text, uuid), create_night(uuid, text, numeric), set_closed(uuid, boolean) to authenticated;

@@ -74,11 +74,7 @@
       <button type="button" id="addGroup" class="btn btn-block">קבוצה חדשה</button>
     </div>
     <div data-panel="stats" class="card bg-base-100 shadow-xl">
-      <div class="card-body py-5 gap-3 text-center">
-        <strong id="myTotal" dir="ltr"></strong>
-        <div id="myChart"></div>
-        <div id="myTiles" class="grid grid-cols-3 gap-2"></div>
-      </div>
+      <div id="myStats" class="card-body py-5 gap-3 text-center"></div>
     </div>
   </section>
 
@@ -170,8 +166,16 @@
         </div>
       </div>
 
+      <div id="foodCard" class="card bg-base-100 shadow-xl mb-4" hidden>
+        <div class="card-body py-5">
+          <h2 class="card-title">אוכל</h2>
+          <ul id="orders" class="divide-y divide-base-300"></ul>
+        </div>
+      </div>
+
       <div class="flex flex-col gap-3">
         <button id="addOther" class="btn btn-outline btn-block" hidden>הוספת שחקנים</button>
+        <button id="addFood" class="btn btn-outline btn-block" hidden>הזמנת אוכל</button>
         <button id="reopen" class="btn btn-outline btn-block" hidden>פתיחה מחדש</button>
       </div>
       <div class="actions sticky bottom-0 z-[1] pt-3">
@@ -261,6 +265,42 @@
   <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
 </dialog>
 
+<dialog id="foodDlg" class="modal modal-bottom sm:modal-middle">
+  <div class="modal-box">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
+    <h2 class="text-2xl font-black mb-4">הזמנת אוכל</h2>
+    <form id="food" class="flex flex-col gap-4">
+      <label class="form-control">
+        <span class="label-text font-medium mb-2">מי שילם</span>
+        <select name="payer" class="select select-bordered select-lg" dir="auto"></select>
+      </label>
+      <label class="form-control">
+        <span class="label-text font-medium mb-2">סכום</span>
+        <span class="join">
+          <input name="total" class="input input-bordered input-lg join-item w-full" type="number" inputmode="decimal" min="0.01" step="0.01" required>
+          <span class="join-item btn btn-lg no-animation pointer-events-none">₪</span>
+        </span>
+      </label>
+      <label class="flex items-center justify-between cursor-pointer">
+        <span class="label-text font-medium">חלוקה שווה</span>
+        <input name="equal" type="checkbox" class="toggle toggle-accent" checked>
+      </label>
+      <ul id="eaters" class="divide-y divide-base-300 max-h-[35vh] overflow-y-auto"></ul>
+      <p id="foodLeft" class="text-sm text-error text-center" role="status" hidden></p>
+      <button id="foodGo" class="btn btn-accent btn-lg btn-block">שמירה</button>
+    </form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
+</dialog>
+
+<dialog id="profileDlg" class="modal modal-bottom sm:modal-middle">
+  <div class="modal-box text-center">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
+    <div id="profileBody" class="flex flex-col gap-3"></div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
+</dialog>
+
 <dialog id="groupDlg" class="modal modal-bottom sm:modal-middle">
   <div class="modal-box">
     <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
@@ -270,7 +310,7 @@
       <button type="button" id="createNew" class="btn btn-accent btn-lg btn-block">צור קבוצה חדשה</button>
     </div>
     <form id="joinGroup" class="flex flex-col gap-4" hidden>
-      <input name="code" class="input input-bordered input-lg" required dir="auto" autocomplete="off" placeholder="קוד קבוצה" aria-label="קוד קבוצה">
+      <input name="code" class="input input-bordered input-lg" required dir="auto" autocomplete="off" autocapitalize="characters" placeholder="קוד קבוצה" aria-label="קוד קבוצה">
       <button class="btn btn-accent btn-lg btn-block">הצטרפות</button>
     </form>
     <form id="newGroup" class="flex flex-col gap-4" hidden>

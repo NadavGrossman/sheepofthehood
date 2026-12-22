@@ -2,19 +2,8 @@
 import { $, h, fail, money, signed, tone, face, missing, page, forget, tabs, swipeRow, db, user, profile, groups, params, nightId, signIn, askSheep, shareLink, codeBox } from './lib.js';
 import { avatar } from './avatars.js';
 import { stats } from './stats.js';
-import { net } from './settle.js';
 
 const groupId = params.get('g'), code = params.get('join');
-
-// Night invites from before the spectator view pointed here; send them on to the night.
-if (code && params.get('to')) location.replace(`?n=${params.get('to')}&join=${code}`);
-else if (!nightId) {
-  if (!user) openWelcome();
-  else if (code) join();
-  else if (groupId) openGroup();
-  else if (params.has('me')) openSettings();
-  else openHome();
-}
 
 function openWelcome() {
   $('bar').hidden = true;
@@ -36,7 +25,22 @@ async function closedSeats(narrow) {
     .select('user_id, buy_ins, final_hands, nights!inner(group_id, hand_value, created_at), profiles!inner(name, avatar)')
     .not('user_id', 'is', null).not('nights.closed_at', 'is', null));
   fail(error);
-  return data ?? [];
+  return (data ?? []).sort((a, b) => a.nights.created_at.localeCompare(b.nights.created_at));
+}
+
+const tile = (label, v) => h('div', { className: 'bg-base-200 rounded-box py-2' }, money(v, 'block text-lg font-black'), h('span', { className: 'text-xs opacity-70' }, label));
+// One player's numbers: the total, the running line and six tiles. `s` is a line from stats().
+function statsCard(s) {
+  if (!s) return [h('p', { className: 'opacity-70' }, 'אין נתונים.')];
+  const graph = h('div');
+  chart(graph, s.nets);
+  return [money(signed(s.total), 'total ' + tone(s.total)), graph, h('div', { className: 'grid grid-cols-3 gap-2' },
+    ...[['ערבים', s.nights], ['נצחונות', Math.round((100 * s.wins) / s.nights) + '%'], ['ממוצע', signed(Math.round(s.total / s.nights))],
+      ['שיא', signed(s.best)], ['שפל', signed(s.worst)], ['רצף', s.streak > 0 ? s.streak + ' 🔥' : s.streak < 0 ? -s.streak + ' 🐑' : '–']].map(([l, v]) => tile(l, v)))];
+}
+function showProfile(p, s) {
+  $('profileBody').replaceChildren(face(p.avatar, 'w-24', 'mx-auto'), h('b', { dir: 'auto', className: 'text-2xl' }, p.name), ...statsCard(s));
+  $('profileDlg').showModal();
 }
 
 const COLS = [['name', 'שחקן'], ['nights', 'ערבים'], ['total', 'סה״כ'], ['best', 'שיא'], ['worst', 'שפל']];
@@ -52,7 +56,7 @@ function statsTable(el, rows, sort = { key: 'total', dir: -1 }) {
       return h('th', { className: 'px-1', ariaSort: on ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none' }, btn);
     }))),
     h('tbody', {}, ...lines.map((s, i) => h('tr', { className: s.user_id === user.id ? 'bg-base-200' : '' },
-      h('td', { className: 'px-1' }, h('span', { className: 'flex items-center gap-2' },
+      h('td', { className: 'px-1' }, h('button', { type: 'button', className: 'flex items-center gap-2', onclick: () => showProfile(s, s) },
         h('span', { className: 'w-4 text-center opacity-60 tabular-nums' }, i + 1), face(s.avatar, 'w-7'), h('b', { dir: 'auto' }, s.name))),
       h('td', { className: 'px-1 tabular-nums' }, s.nights),
       ...['total', 'best', 'worst'].map((k) => h('td', { className: 'px-1' }, money(signed(s[k]), 'font-bold ' + tone(s[k])))))))));
@@ -88,7 +92,7 @@ async function openHome() {
     forget();
     location.href = '?g=' + data;
   };
-  const seats = (await closedSeats((q) => q.eq('user_id', user.id))).sort((a, b) => a.nights.created_at.localeCompare(b.nights.created_at));
+  const seats = await closedSeats((q) => q.eq('user_id', user.id));
   // Each group is its own card with an arrow, so it reads as the next thing to tap.
   $('groups').replaceChildren(...(groups.length
     ? groups.map((g) => {
@@ -100,13 +104,7 @@ async function openHome() {
     : [h('li', { className: 'text-center text-neutral/70 py-3' }, 'עוד אין קבוצות.')]));
   tabs($('me'));
   $('me').hidden = false;
-  const [s] = stats(seats);
-  if (!s) return $('myChart').replaceChildren(h('p', { className: 'opacity-70' }, 'אין נתונים.'));
-  $('myTotal').textContent = signed(s.total);
-  $('myTotal').className = tone(s.total);
-  chart($('myChart'), seats.map((r) => net(r, r.nights.hand_value)));
-  $('myTiles').replaceChildren(...[['ערבים', s.nights], ['שיא', signed(s.best)], ['שפל', signed(s.worst)]].map(([label, v]) =>
-    h('div', { className: 'bg-base-200 rounded-box py-2' }, money(v, 'block text-lg font-black'), h('span', { className: 'text-xs opacity-70' }, label))));
+  $('myStats').replaceChildren(...statsCard(stats(seats)[0]));
 }
 
 function openSettings() {
@@ -122,15 +120,31 @@ function openSettings() {
     } });
 }
 
+// The last visit's copy paints at once; the fresh one replaces it only if something changed.
 async function openGroup() {
+  const key = 'group:' + groupId, [uid, old] = JSON.parse(localStorage[key] ?? '[]'), cached = uid === user.id && old;
+  if (cached) renderGroup(cached);
   const [group, members, nights, seats] = await Promise.all([
     db.from('groups').select().eq('id', groupId).maybeSingle(),
     db.from('group_members').select('user_id, is_admin, profiles(name, avatar)').eq('group_id', groupId),
     db.from('nights').select('id, name, closed_at, created_at').eq('group_id', groupId).order('created_at', { ascending: false }),
     closedSeats((q) => q.eq('nights.group_id', groupId)),
   ]);
-  if (!group.data) return missing();
-  const g = group.data, admin = members.data.some((m) => m.user_id === user.id && m.is_admin);
+  // A refresh that failed on the way leaves the remembered page up.
+  if (cached && (group.error || members.error || nights.error)) return;
+  if (!group.data) {
+    localStorage.removeItem(key);
+    $('group').hidden = $('inviteBtn').hidden = true;
+    return missing();
+  }
+  const json = JSON.stringify([user.id, { g: group.data, members: members.data, nights: nights.data, seats }]);
+  if (json === localStorage[key]) return;
+  localStorage[key] = json;
+  renderGroup(JSON.parse(json)[1]);
+}
+
+function renderGroup({ g, members, nights, seats }) {
+  const admin = members.some((m) => m.user_id === user.id && m.is_admin), byUser = new Map(stats(seats).map((s) => [s.user_id, s]));
   $('group').hidden = $('inviteBtn').hidden = false;
   page(g.name);
 
@@ -142,7 +156,7 @@ async function openGroup() {
   $('inviteBtn').onclick = $('addMember').onclick = invite;
   $('resetInvite').onclick = async () => {
     if (!confirm('הקישור הישן יפסיק לעבוד. להחליף?')) return;
-    if (fail((await db.from('groups').update({ invite_code: crypto.randomUUID() }).eq('id', groupId)).error)) location.reload();
+    if (fail((await db.rpc('reset_invite', { p_group: groupId })).error)) location.reload();
   };
   const edit = $('groupForm');
   edit.name.value = g.name;
@@ -166,8 +180,8 @@ async function openGroup() {
 
   // Deleting is for group admins: they slide the row left and confirm.
   const gone = async (query) => { if (fail((await query).error)) location.reload(); };
-  $('nights').replaceChildren(...(nights.data.length
-    ? nights.data.map((n) => {
+  $('nights').replaceChildren(...(nights.length
+    ? nights.map((n) => {
         const row = h('a', { className: 'flex items-center gap-2 py-3 bg-base-100', href: '?n=' + n.id },
           h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, n.name),
           ...(n.closed_at ? [] : [h('span', { className: 'badge badge-accent' }, 'פתוח')]),
@@ -176,14 +190,15 @@ async function openGroup() {
       })
     : [h('li', { className: 'py-3 opacity-70' }, 'עוד אין ערבים.')]));
 
-  $('members').replaceChildren(...members.data.map((m) => {
+  $('members').replaceChildren(...members.map((m) => {
     const promote = h('button', { type: 'button', className: 'btn btn-sm', textContent: 'מינוי למנהל' });
     promote.onclick = async () => {
       if (!confirm(`למנות את ${m.profiles.name} למנהל?`)) return;
       if (fail((await db.from('group_members').update({ is_admin: true }).eq('group_id', groupId).eq('user_id', m.user_id)).error)) location.reload();
     };
-    const row = h('div', { className: 'flex items-center gap-2 py-2 bg-base-100' }, face(m.profiles.avatar, 'w-9'),
-      h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, m.profiles.name),
+    const row = h('div', { className: 'flex items-center gap-2 py-2 bg-base-100' },
+      h('button', { type: 'button', className: 'flex items-center gap-2 flex-1 min-w-0', onclick: () => showProfile(m.profiles, byUser.get(m.user_id)) },
+        face(m.profiles.avatar, 'w-9'), h('b', { dir: 'auto', className: 'truncate' }, m.profiles.name)),
       ...(m.is_admin ? [h('span', { className: 'badge' }, 'מנהל 👑')] : admin ? [promote] : []));
     return admin && !m.is_admin
       ? swipeRow(row, `להסיר את ${m.profiles.name} מהקבוצה?`, () => gone(db.from('group_members').delete().eq('group_id', groupId).eq('user_id', m.user_id)))
@@ -196,4 +211,15 @@ async function openGroup() {
     (!$('from').value || day(r) >= $('from').value) && (!$('to').value || day(r) <= $('to').value)));
   $('from').onchange = $('to').onchange = show;
   show();
+}
+
+// Last, so a page painted from this browser's copy finds everything above already defined.
+// Night invites from before the spectator view pointed here; send them on to the night.
+if (code && params.get('to')) location.replace(`?n=${params.get('to')}&join=${code}`);
+else if (!nightId) {
+  if (!user) openWelcome();
+  else if (code) join();
+  else if (groupId) openGroup();
+  else if (params.has('me')) openSettings();
+  else openHome();
 }

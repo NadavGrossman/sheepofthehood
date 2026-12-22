@@ -41,7 +41,10 @@ const remembered = (key, load) => {
   return uid === user.id ? v : fresh;
 };
 // Call after changing the profile or the group list, so the next page doesn't show the old one.
-export const forget = () => { sessionStorage.clear(); localStorage.removeItem('profile'); localStorage.removeItem('groups'); };
+export const forget = () => {
+  sessionStorage.clear();
+  for (const k of Object.keys(localStorage)) if (k === 'profile' || k === 'groups' || k.startsWith('group:')) localStorage.removeItem(k);
+};
 
 // profile: everyone signed in has one from their first visit, so member lists and stats never meet a nameless user.
 // groups: the signed-in user's groups, for the side panel and the home list.
@@ -118,7 +121,7 @@ export function codeBox(code) {
   const btn = h('button', { type: 'button', className: 'btn btn-sm btn-outline' });
   copies(btn, code, 'העתקת קוד');
   return h('div', { className: 'flex flex-col items-center gap-2 text-center' }, h('b', {}, 'קוד קבוצה'),
-    h('code', { dir: 'ltr', className: 'text-sm break-all select-all' }, code), btn);
+    h('code', { dir: 'ltr', className: 'text-2xl font-black tracking-widest break-all select-all' }, code), btn);
 }
 
 export function shareLink(title, url, code) {
