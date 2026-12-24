@@ -6,6 +6,16 @@ export const allSubmitted = (players) => players.length >= 2 && players.every(do
 export const gap = (players) =>
   Math.round(players.filter(done).reduce((s, p) => s + Number(p.final_hands) - p.buy_ins, 0) * 100) / 100;
 
+// Hands bought that no final count accounts for yet; below zero means more were counted than bought.
+export const handsLeft = (players) =>
+  Math.round(players.reduce((s, p) => s + (p.buy_ins ?? 0) - Number(p.final_hands ?? 0), 0) * 100) / 100;
+
+// The hands sheet's next pending change: never 0, and never taking away more than the player has.
+export const nextDraft = (draft, step, have) => {
+  const next = draft + step || step;
+  return have + next < 0 ? draft : next;
+};
+
 export const net = (p, handValue) =>
   done(p) ? Math.round((Number(p.final_hands) - p.buy_ins) * handValue * 100) / 100 : null;
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { settle, split, gap, allSubmitted } from './settle.js';
+import { settle, split, gap, allSubmitted, handsLeft, nextDraft } from './settle.js';
 
 const p = (name, buy_ins, final_hands) => ({ name, buy_ins, final_hands });
 
@@ -36,4 +36,18 @@ test('food shares join the poker balances in one set of transfers', () => {
 test('an equal split hands out the odd agorot and still adds up', () => {
   assert.deepEqual(split(100, 3), [33.34, 33.33, 33.33]);
   assert.deepEqual(split(90, 2), [45, 45]);
+});
+
+test('handsLeft counts down to 0 and goes negative on a surplus', () => {
+  assert.equal(handsLeft([p('A', 3, null), p('B', 2, 1.5)]), 3.5);
+  assert.equal(handsLeft([p('A', 1, 0.7), p('B', 1, 1.3)]), 0);
+  assert.equal(handsLeft([p('A', 1, null), p('B', 1, 3)]), -1);
+});
+
+test('nextDraft skips 0 and stops at the hands the player has', () => {
+  assert.equal(nextDraft(1, 1, 2), 2);
+  assert.equal(nextDraft(1, -1, 2), -1);
+  assert.equal(nextDraft(-1, 1, 2), 1);
+  assert.equal(nextDraft(-2, -1, 2), -2);
+  assert.equal(nextDraft(1, -1, 0), 1);
 });

@@ -30,9 +30,8 @@ input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-app
 
 #seats { position: absolute; inset: 0; --size: 62px; }
 #seats.small { --size: 52px; } #seats.tiny { --size: 44px; }
-.seat { position: absolute; transform: translate(-50%, -50%); width: 92px; display: flex; flex-direction: column; align-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.seat .sheep { width: var(--size); border-radius: 9999px; border: 3px solid oklch(var(--b1)); box-shadow: 0 6px 14px rgb(0 0 0 / .35); transition: box-shadow .15s ease, transform .15s ease; }
-.seat.sel .sheep { box-shadow: 0 0 0 4px oklch(var(--a)), 0 6px 14px rgb(0 0 0 / .35); transform: scale(1.06); }
+.seat { position: absolute; transform: translate(-50%, -50%); width: 92px; display: flex; flex-direction: column; align-items: center; -webkit-tap-highlight-color: transparent; }
+.seat .sheep { width: var(--size); border-radius: 9999px; border: 3px solid oklch(var(--b1)); box-shadow: 0 6px 14px rgb(0 0 0 / .35); }
 .plate { position: relative; margin-top: -6px; min-width: 62px; max-width: 92px; padding: 2px 9px 3px; border-radius: 10px; line-height: 1.25; text-align: center; background: oklch(var(--b1)); color: oklch(var(--bc)); box-shadow: 0 4px 10px rgb(0 0 0 / .3); }
 .seat.admin .plate b::after { content: ' 👑'; }
 .seat.me .plate { box-shadow: 0 0 0 2px oklch(var(--a)), 0 4px 10px rgb(0 0 0 / .3); }
@@ -65,8 +64,8 @@ main:has(> :not(#loader):not(#stuck):not([hidden])) > #stuck { display: none; }
 .swipe > .trash { flex: none; align-self: stretch; height: auto; border-radius: 0; scroll-snap-align: end; }
 .total { display: block; font-size: 3rem; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 .actions { padding-bottom: max(.75rem, env(safe-area-inset-bottom)); }
-/* A button that can't be pressed yet stays in the flow instead of floating over the controls. */
-.actions:has(:disabled) { position: static; }
+/* Ending the night is a once-a-night button, so it stays below the controls used all evening instead of floating over them. */
+.actions:has(#close:not([hidden])) { position: static; }
 #qr { border: 8px solid #fff; max-width: 100%; height: auto !important; }
 
 /* Character peeking in from the screen edge (see peekers.js) */

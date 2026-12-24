@@ -181,7 +181,7 @@
       <div class="actions sticky bottom-0 z-[1] pt-3">
         <button id="joinNight" class="btn btn-accent btn-lg btn-block shadow-lg" hidden>הצטרף כשחקן</button>
         <a id="wa" class="btn btn-success btn-lg btn-block shadow-lg" target="_blank" rel="noopener" hidden>שיתוף בוואטסאפ</a>
-        <button id="close" class="btn btn-neutral btn-lg btn-block shadow-lg" hidden>סיום</button>
+        <button id="close" class="btn btn-neutral btn-lg btn-block shadow-lg" hidden>ספירה וסיום</button>
       </div>
     </div>
   </section>
@@ -263,6 +263,45 @@
     <ul id="picks" class="divide-y divide-base-300 max-h-[45vh] overflow-y-auto"></ul>
     <button type="button" id="addInvite" class="btn btn-ghost btn-block mt-4">קישור הזמנה</button>
     <button type="button" id="addGo" class="btn btn-accent btn-lg btn-block mt-2">הוספה</button>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
+</dialog>
+
+<dialog id="handsDlg" class="modal modal-bottom sm:modal-middle" aria-labelledby="handsWho">
+  <div class="modal-box">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
+    <h2 id="handsWho" class="flex items-center gap-3 mb-4 pe-10 text-2xl font-black"></h2>
+    <form id="hands" class="flex flex-col gap-4">
+      <div dir="ltr" class="flex items-center justify-between bg-base-200 rounded-box p-2">
+        <button type="button" data-step="-1" class="btn btn-circle btn-lg btn-neutral text-3xl shadow" aria-label="פחות">−</button>
+        <strong id="handsDraft" class="text-4xl font-black tabular-nums leading-none"></strong>
+        <button type="button" data-step="1" class="btn btn-circle btn-lg btn-accent text-3xl shadow" aria-label="עוד">+</button>
+      </div>
+      <p id="handsPreview" class="text-center font-medium" aria-live="polite"></p>
+      <button id="handsGo" class="btn btn-lg btn-block"></button>
+    </form>
+    <form id="leave" class="flex items-center gap-2" hidden>
+      <input name="final" type="number" inputmode="decimal" min="0" step="any" placeholder="ידיים בסוף" aria-label="ידיים בסוף" class="input input-bordered input-lg flex-1 min-w-0 text-center font-bold placeholder:font-normal placeholder:text-base">
+      <button class="btn btn-lg btn-neutral">אישור</button>
+    </form>
+    <div class="flex justify-center gap-2 mt-4">
+      <button type="button" id="leaveBtn" class="btn btn-sm"></button>
+      <button type="button" id="adminBtn" class="btn btn-sm"></button>
+      <button type="button" id="removeBtn" class="btn btn-ghost btn-sm text-error">הסרה</button>
+    </div>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
+</dialog>
+
+<dialog id="countDlg" class="modal modal-bottom sm:modal-middle" aria-labelledby="countTitle">
+  <div class="modal-box">
+    <form method="dialog"><button class="btn btn-sm btn-circle btn-ghost absolute end-3 top-3" aria-label="סגירה">✕</button></form>
+    <h2 id="countTitle" class="text-2xl font-black mb-2">ספירה וסיום</h2>
+    <p id="countStatus" class="font-medium" role="status"></p>
+    <form id="count" class="flex flex-col gap-4">
+      <ul id="counts" class="divide-y divide-base-300 max-h-[50vh] overflow-y-auto"></ul>
+      <button id="countGo" class="btn btn-accent btn-lg btn-block">סגירת הערב</button>
+    </form>
   </div>
   <form method="dialog" class="modal-backdrop"><button>סגירה</button></form>
 </dialog>

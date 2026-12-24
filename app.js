@@ -1,5 +1,5 @@
 // The night screen: the table, its tallies and the settle-up.
-import { settle, split, gap, net, allSubmitted, summary } from './settle.js';
+import { settle, split, gap, net, allSubmitted, handsLeft, nextDraft, summary } from './settle.js';
 import { avatar, randomCode } from './avatars.js';
 import { $, h, fail, money, signed, tone, face, page, forget, db, user, params, nightId, signIn, shareLink } from './lib.js';
 
@@ -8,7 +8,7 @@ const handsText = (n) => (n === 1 ? 'יד אחת' : `${n} ידיים`);
 const link = () => `${location.origin}${location.pathname}?n=${nightId}`;
 const joinCode = params.get('join'), JOINING = 'joining';
 // members stays empty for anyone outside the group: the database only lists a group to its own members.
-let night, players = [], food = [], members = [], inviteCode, nightAdmins = new Set(), selected = null, writes = 0, leaving = null;
+let night, players = [], food = [], members = [], inviteCode, nightAdmins = new Set(), writes = 0;
 let listView = location.hash === '#list';
 
 if (nightId) openNight();
@@ -46,54 +46,14 @@ async function openNight() {
   $('viewBtn').onclick = () => { listView = !listView; history.replaceState(null, '', listView ? '#list' : location.pathname + location.search); render(); };
   wireAdd();
   wireFood();
+  wireHands();
+  wireCount();
   $('joinNight').onclick = joinNight;
-  $('close').onclick = () => setClosed(true);
   $('reopen').onclick = () => setClosed(false);
 
-  $('seats').onclick = (e) => {
-    const id = e.target.closest('.seat')?.dataset.id;
-    if (!isAdmin(user?.id) || !players.some((p) => p.id === id)) return;
-    selected = selected === id ? null : id;
-    render();
-  };
-  const panel = $('panel');
-  panel.onclick = async (e) => {
-    const p = players.find((p) => p.id === panel.dataset.pid);
-    if (!p) return;
-    const step = e.target.closest('[data-step]')?.dataset.step;
-    if (step) bump(p, step);
-    else if (e.target.closest('.admin')) setNightAdmin(p.user_id, !p.is_admin);
-    else if (e.target.closest('.leave')) {
-      if (seated(p) && blockLeave(p)) return;
-      leaving = p.id;
-      render();
-      panel.querySelector('input').focus();
-    } else if (e.target.closest('.done')) {
-      selected = null;
-      render();
-    } else if (e.target.closest('.remove') && !blockLeave(p) && !blockFed(p) && confirm(`להסיר את ${p.name}?`)) {
-      fail((await db.from('players').delete().eq('id', p.id)).error);
-      load();
-    }
-  };
-  panel.onsubmit = (e) => {
-    e.preventDefault();
-    const p = players.find((p) => p.id === panel.dataset.pid), v = panel.querySelector('input').value;
-    const patch = finalPatch(p, v);
-    leaving = null;
-    render();
-    save(p.id, patch);
-  };
-
-  $('list').onclick = (e) => {
-    const step = e.target.closest('[data-step]')?.dataset.step;
-    if (step) bump(players.find((p) => p.id === e.target.closest('li').dataset.id), step);
-  };
-  $('list').onchange = (e) => {
-    const li = e.target.closest('li'), p = players.find((p) => p.id === li.dataset.id);
-    const patch = finalPatch(p, e.target.value);
-    render();
-    save(p.id, patch);
+  $('seats').onclick = $('list').onclick = (e) => {
+    const p = players.find((p) => p.id === e.target.closest('[data-id]')?.dataset.id);
+    if (p && isAdmin(user?.id)) openHands(p);
   };
 
   // Back from signing in to take a seat: carry on where the visitor left off.
@@ -124,16 +84,136 @@ function blockFed(p) {
   if (fed) alert('קודם מוחקים את הזמנות האוכל שלו');
   return fed;
 }
+const offText = (g) => `${g > 0 ? 'עודף' : 'חוסר'} של ${handsText(Math.abs(g))}`;
 const finalPatch = (p, v) => {
   p.final_hands = v === '' ? null : Number(v);
   return { final_hands: p.final_hands };
 };
 
-function bump(p, step) {
-  navigator.vibrate?.(10);
-  p.buy_ins = Math.max(0, (p.buy_ins ?? 0) + Number(step));
-  render();
-  save(p.id, { buy_ins: p.buy_ins });
+// The hands sheet: one player's change is drafted here and only counts once the button that spells it out is pressed.
+let handsId = null, draft = 1, leaving = false;
+const sheetPlayer = () => players.find((p) => p.id === handsId);
+function openHands(p) {
+  handsId = p.id;
+  draft = 1;
+  leaving = false;
+  $('handsWho').replaceChildren(face(p.avatar, 'w-10'), h('span', { dir: 'auto', className: 'min-w-0 truncate' }, p.name));
+  renderHands();
+  $('handsDlg').showModal();
+}
+
+function renderHands() {
+  const p = sheetPlayer();
+  if (!p) return $('handsDlg').close();
+  const have = p.buy_ins ?? 0, final = p.final_hands;
+  // Another manager may have taken hands away meanwhile.
+  if (have + draft < 0) draft = -have || 1;
+  const add = draft > 0;
+  $('handsDraft').textContent = (add ? '+' : '−') + Math.abs(draft);
+  $('handsPreview').replaceChildren(`היו ${have}, יהיו ${have + draft} · `, money((have + draft) * Number(night.hand_value) + '₪'));
+  $('handsGo').textContent = `${add ? 'הוספת' : 'הורדת'} ${handsText(Math.abs(draft))}`;
+  $('handsGo').className = 'btn btn-lg btn-block ' + (add ? 'btn-accent' : 'btn-error');
+  $('hands').hidden = leaving;
+  $('leave').hidden = !leaving;
+  $('leaveBtn').hidden = leaving;
+  $('leaveBtn').textContent = final == null ? 'לקום' : `סופי: ${final} ✓`;
+  $('adminBtn').hidden = !p.user_id;
+  $('adminBtn').disabled = permanent(p.user_id);
+  $('adminBtn').textContent = p.is_admin ? 'מנהל ✓' : 'מנהל';
+  $('adminBtn').classList.toggle('btn-accent', !!p.is_admin);
+}
+
+function wireHands() {
+  $('hands').onclick = (e) => {
+    const step = e.target.closest('[data-step]')?.dataset.step;
+    if (!step) return;
+    draft = nextDraft(draft, Number(step), sheetPlayer().buy_ins ?? 0);
+    renderHands();
+  };
+  $('hands').onsubmit = (e) => {
+    e.preventDefault();
+    // The sheet stays pressable while it slides away; a second tap must not add again.
+    if (!$('handsDlg').open) return;
+    const p = sheetPlayer();
+    $('handsDlg').close();
+    navigator.vibrate?.(10);
+    p.buy_ins = (p.buy_ins ?? 0) + draft;
+    save(p.id, { buy_ins: p.buy_ins });
+    render();
+  };
+  $('leaveBtn').onclick = () => {
+    const p = sheetPlayer();
+    if (seated(p) && blockLeave(p)) return;
+    leaving = true;
+    renderHands();
+    const input = $('leave').final;
+    input.value = p.final_hands ?? '';
+    // Emptying a saved count puts the player back in the game.
+    input.required = seated(p);
+    input.focus();
+  };
+  $('leave').onsubmit = (e) => {
+    e.preventDefault();
+    const p = sheetPlayer();
+    $('handsDlg').close();
+    save(p.id, finalPatch(p, e.target.final.value));
+    render();
+  };
+  $('adminBtn').onclick = () => { const p = sheetPlayer(); setNightAdmin(p.user_id, !p.is_admin); };
+  $('removeBtn').onclick = async () => {
+    const p = sheetPlayer();
+    if (blockLeave(p) || blockFed(p) || !confirm(`להסיר את ${p.name}?`)) return;
+    $('handsDlg').close();
+    fail((await db.from('players').delete().eq('id', p.id)).error);
+    load();
+  };
+}
+
+// The count sheet: everyone's final hands in one pass, and the night closes from here once they add up.
+function wireCount() {
+  $('close').onclick = () => { renderCount(); $('countDlg').showModal(); };
+  $('counts').onchange = (e) => {
+    if (!e.target.reportValidity()) return;
+    const p = players.find((p) => p.id === e.target.closest('li').dataset.id);
+    save(p.id, finalPatch(p, e.target.value));
+    render();
+  };
+  $('counts').onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const all = [...$('counts').querySelectorAll('input')], i = all.indexOf(e.target);
+    const next = [...all.slice(i + 1), ...all.slice(0, i)].find((input) => !input.value);
+    if (next) next.focus(); else e.target.blur();
+  };
+  $('count').onsubmit = (e) => { e.preventDefault(); setClosed(true); };
+}
+
+function renderCount() {
+  const el = $('counts'), sig = JSON.stringify(players.map((p) => [p.id, p.avatar, p.name]));
+  if (el.dataset.sig !== sig) {
+    el.dataset.sig = sig;
+    el.replaceChildren(...players.map((p) => {
+      const li = h('li', { className: 'flex items-center gap-2 py-2' }, face(p.avatar, 'w-9'),
+        h('div', { className: 'flex-1 min-w-0' }, h('b', { dir: 'auto', className: 'block truncate' }, p.name), h('span', { className: 'bought text-sm opacity-70' })),
+        h('input', { type: 'number', inputMode: 'decimal', enterKeyHint: 'next', min: 0, step: 'any', placeholder: 'סופי', ariaLabel: `ידיים בסוף של ${p.name}`,
+          className: 'input input-bordered w-24 px-1 text-center text-lg font-bold placeholder:font-normal' }));
+      li.dataset.id = p.id;
+      return li;
+    }));
+  }
+  players.forEach((p, i) => {
+    const li = el.children[i], input = li.querySelector('input'), final = String(p.final_hands ?? '');
+    li.querySelector('.bought').textContent = `קנה ${handsText(p.buy_ins ?? 0)}`;
+    // Only a changed saved value replaces the field, and never while it is being typed in.
+    if (li.dataset.final !== final && input !== document.activeElement) { li.dataset.final = final; input.value = final; }
+  });
+  const left = handsLeft(players), all = allSubmitted(players), saving = queue.size > 0 || sending;
+  $('countStatus').textContent = saving && all && !left ? 'שומר…'
+    : all && !left ? 'הכול מתאזן ✓'
+    : `נספרו ${players.filter((p) => !seated(p)).length} מתוך ${players.length} · `
+      + (left < 0 || all ? offText(-left) : `עוד על השולחן: ${handsText(left)}`);
+  $('countStatus').className = 'font-medium' + (left < 0 || (all && left) ? ' text-error' : '');
+  $('countGo').disabled = !all || left !== 0 || saving;
 }
 
 // Taps pile up per player and go out as one write; a dropped connection retries instead of interrupting the game.
@@ -143,7 +223,7 @@ function save(id, patch) {
   writes++;
   queue.set(id, { ...queue.get(id), ...patch });
   // The night can't be ended on numbers the server hasn't got yet; the reload after the flush turns this back on.
-  $('close').disabled = true;
+  $('countGo').disabled = true;
   clearTimeout(save.timer);
   save.timer = setTimeout(flush, 400);
 }
@@ -359,7 +439,7 @@ function render() {
   if (!boss) listView = false;
   $('viewBtn').hidden = !boss;
   page(night.name);
-  if (!players.some((p) => p.id === selected)) selected = null;
+  if (closed || !boss) { $('handsDlg').close(); $('countDlg').close(); }
 
   const g = gap(players), submitted = allSubmitted(players), ready = submitted && g === 0;
   const transfers = ready ? settle(players, hv, food) : [];
@@ -374,14 +454,14 @@ function render() {
   $('viewBtn').ariaLabel = listView ? 'תצוגת שולחן' : 'תצוגת רשימה';
   $('viewBtn').classList.toggle('btn-active', listView);
   renderList(closed, hv);
-  renderSeats(closed, hv, mine);
-  // The controls under the table belong to the viewer, or to whichever seat they tapped.
-  const sel = players.find((p) => p.id === selected);
-  renderPanel(closed ? null : sel ?? mine, !boss ? 'view' : sel && sel !== mine ? 'manage' : 'own', hv);
+  renderSeats(closed, hv, mine, boss);
+  renderPanel(closed ? null : mine, hv);
+  if ($('handsDlg').open) renderHands();
+  if ($('countDlg').open) renderCount();
 
   const off = !closed && submitted && g !== 0;
   $('status').hidden = !off;
-  $('status').textContent = off ? `${g > 0 ? 'עודף' : 'חוסר'} של ${handsText(Math.abs(g))}` : '';
+  $('status').textContent = off ? offText(g) : '';
 
   const byName = Object.fromEntries(players.map((p) => [p.name, p]));
   const who = (name) => h('span', { className: 'flex items-center gap-2 flex-1 min-w-0 font-medium' },
@@ -404,7 +484,6 @@ function render() {
   $('wa').hidden = !closed;
   $('wa').href = 'https://wa.me/?text=' + encodeURIComponent(summary(night, players, link(), food));
   $('close').hidden = closed || players.length < 2 || !boss;
-  $('close').disabled = !ready || queue.size > 0 || sending;
   $('reopen').hidden = !closed || !boss;
 }
 
@@ -431,7 +510,7 @@ function renderOrders(editable) {
   }));
 }
 
-function renderSeats(closed, hv, mine) {
+function renderSeats(closed, hv, mine, boss) {
   // The viewer sits at the bottom of the table, everyone else around from there.
   const order = [...players.filter((p) => p === mine), ...players.filter((p) => p !== mine)];
   const el = $('seats'), n = order.length;
@@ -455,10 +534,9 @@ function renderSeats(closed, hv, mine) {
     // A hand bought, here or on someone else's phone, sends a chip to the pot.
     if (p.buy_ins > seat.dataset.b) fly(h('i', { className: 'chip' }), { left: seat.style.left, top: seat.style.top }, MIDDLE, 500);
     seat.dataset.b = p.buy_ins ?? 0;
-    seat.disabled = closed;
-    seat.ariaPressed = p.id === selected;
+    seat.disabled = closed || !boss;
     seat.ariaLabel = `${p.name}, ${handsText(p.buy_ins ?? 0)}`;
-    seat.className = 'seat' + (p.id === selected ? ' sel' : '') + (p === mine ? ' me' : '') + (p.is_admin ? ' admin' : '');
+    seat.className = 'seat' + (p === mine ? ' me' : '') + (p.is_admin ? ' admin' : '');
     const text = closed ? signed(v) : `${p.buy_ins ?? 0}${p.final_hands != null ? ' ✓' : ''}`;
     if (sub.dataset.t === closed + text) return;
     sub.dataset.t = closed + text;
@@ -467,93 +545,30 @@ function renderSeats(closed, hv, mine) {
   });
 }
 
-// Hands bought, then final stack + checkout. Mode 'manage' (someone else's seat) adds their name, admin toggle and remove/done;
-// 'view' is the read-only count a seated non-admin sees.
-function renderPanel(p, mode, hv) {
-  const manage = mode === 'manage';
-  const panel = $('panel');
-  panel.hidden = !p;
+// The viewer's own seat under the table, read-only: hands in play, or the result after getting up.
+function renderPanel(p, hv) {
+  $('panel').hidden = !p;
   if (!p) return;
-  // Rebuild only when the player changes, so taps and typing never lose focus.
-  const key = p.id + p.avatar + mode;
-  if (panel.dataset.key !== key) {
-    panel.dataset.key = key;
-    panel.dataset.pid = p.id;
-    delete panel.dataset.final;
-    const head = (...buttons) => h('div', { className: 'flex items-center gap-2' },
-      face(p.avatar, 'w-10'), h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate text-lg' }, p.name), ...buttons,
-      h('button', { type: 'button', className: 'btn btn-ghost btn-sm btn-circle done', textContent: '✕', ariaLabel: 'סגירה' }));
-    const count = () => h('div', { className: 'count text-center', ariaLive: 'polite' },
-      h('strong', { className: 'block text-4xl font-black tabular-nums leading-none' }), money('', 'text-sm opacity-70'));
-    const step = (d, label, cls) => {
-      const b = h('button', { type: 'button', className: `btn btn-circle btn-lg text-3xl shadow ${cls}`, textContent: d > 0 ? '+' : '−', ariaLabel: label });
-      b.dataset.step = d;
-      return b;
-    };
-    const form = () => h('form', { className: 'card-body gap-4 p-4' },
-      ...(manage ? [head(h('button', { type: 'button', className: 'btn btn-sm admin' }),
-        h('button', { type: 'button', className: 'btn btn-ghost btn-sm text-error remove', textContent: 'הסרה' }))] : []),
-      h('div', { dir: 'ltr', className: 'flex items-center justify-between bg-base-200 rounded-box p-2' },
-        step(-1, 'הורדת יד', 'btn-neutral'),
-        count(),
-        step(1, 'קניית יד נוספת', 'btn-accent')),
-      h('button', { type: 'button', className: 'leave btn btn-lg btn-block' }),
-      h('div', { className: 'final flex items-center gap-2' },
-        h('input', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', placeholder: 'ידיים בסוף', ariaLabel: 'ידיים בסוף',
-          className: 'input input-bordered input-lg flex-1 min-w-0 text-center font-bold placeholder:font-normal placeholder:text-base' }),
-        h('button', { className: 'btn btn-lg btn-neutral', textContent: 'אישור' })));
-    if (mode === 'view') panel.replaceChildren(h('div', { className: 'card-body p-4' }, count()));
-    else panel.replaceChildren(form());
-  }
-  const strong = panel.querySelector('.count strong'), out = mode === 'view' && !seated(p), v = net(p, hv);
-  strong.textContent = out ? signed(v) : (mode === 'view' ? 'ידיים: ' : '') + (p.buy_ins ?? 0);
-  strong.className = 'block text-4xl font-black tabular-nums leading-none ' + (out ? tone(v) : '');
-  panel.querySelector('.count span').textContent = out ? '' : (p.buy_ins ?? 0) * hv + '₪';
-  if (mode === 'view') return;
-  const toggle = panel.querySelector('.admin');
-  if (toggle) {
-    toggle.textContent = p.is_admin ? 'מנהל ✓' : 'מנהל';
-    toggle.classList.toggle('btn-accent', !!p.is_admin);
-    toggle.hidden = !p.user_id;
-    toggle.disabled = permanent(p.user_id);
-  }
-  const input = panel.querySelector('input'), leave = panel.querySelector('.leave'), final = String(p.final_hands ?? '');
-  // Only overwrite the field when the saved value changes, so a number typed but not yet confirmed survives the refresh.
-  if (panel.dataset.final !== final) { panel.dataset.final = final; input.value = final; }
-  input.required = !final;
-  // The final-hands field only appears after "getting up", so nobody fills it mid-game.
-  leave.hidden = leaving === p.id;
-  panel.querySelector('.final').hidden = leaving !== p.id;
-  leave.textContent = final ? `סופי: ${final} ✓` : 'לקום';
-  leave.className = 'leave btn btn-lg btn-block ' + (final ? 'btn-success' : 'btn-outline');
+  const out = !seated(p), v = net(p, hv);
+  $('panel').replaceChildren(h('div', { className: 'card-body p-4 gap-0 text-center' },
+    h('strong', { className: 'text-4xl font-black tabular-nums leading-none ' + (out ? tone(v) : '') }, out ? signed(v) : 'ידיים: ' + (p.buy_ins ?? 0)),
+    ...(out ? [] : [money((p.buy_ins ?? 0) * hv + '₪', 'text-sm opacity-70')])));
 }
 
-// Everyone's tallies in one list, for whoever runs the night: − / + per player and the final hands field.
+// Everyone's tallies in one list, for whoever runs the night; a tap opens the hands sheet.
 function renderList(closed, hv) {
-  const el = $('list');
-  const sig = JSON.stringify(players.map((p) => [p.id, p.avatar, p.name]));
-  if (el.dataset.sig !== sig) {
-    el.dataset.sig = sig;
-    el.replaceChildren(...players.map((p) => {
-      const li = h('li', { className: 'flex items-center gap-2 py-2' },
-        face(p.avatar, 'w-9'), h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, p.name),
-        money('', 'net font-black'),
-        h('span', { dir: 'ltr', className: 'steps flex items-center gap-1' }, stepBtn(-1, 'הורדת יד'),
-          h('strong', { className: 'w-6 text-center text-lg tabular-nums' }), stepBtn(1, 'קניית יד נוספת')),
-        h('input', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', placeholder: 'סופי', ariaLabel: `ידיים בסוף של ${p.name}`,
-          className: 'input input-bordered input-sm w-16 px-1 text-center font-bold placeholder:font-normal' }));
-      li.dataset.id = p.id;
-      return li;
-    }));
-  }
-  players.forEach((p, i) => {
-    const li = el.children[i], input = li.querySelector('input'), netEl = li.querySelector('.net'), v = net(p, hv), final = String(p.final_hands ?? '');
-    li.querySelector('strong').textContent = p.buy_ins ?? 0;
-    if (li.dataset.final !== final) { li.dataset.final = final; input.value = final; }
-    input.disabled = closed;
-    li.querySelector('.steps').hidden = closed;
-    netEl.hidden = !closed;
-    netEl.className = 'net font-black ' + tone(v);
-    netEl.textContent = closed ? signed(v) : '';
-  });
+  const el = $('list'), sig = JSON.stringify([closed, hv, players.map((p) => [p.id, p.avatar, p.name, p.buy_ins, p.final_hands])]);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.replaceChildren(...players.map((p) => {
+    const v = net(p, hv);
+    const row = h('button', { type: 'button', disabled: closed, className: 'flex items-center gap-2 py-3 w-full text-start' },
+      face(p.avatar, 'w-9'), h('b', { dir: 'auto', className: 'flex-1 min-w-0 truncate' }, p.name),
+      ...(closed ? [money(signed(v), 'font-black ' + tone(v))] : [
+        ...(seated(p) ? [] : [h('span', { className: 'badge badge-success' }, `סופי ${p.final_hands}`)]),
+        money((p.buy_ins ?? 0) * hv + '₪', 'text-sm opacity-70'),
+        h('strong', { className: 'w-8 text-center text-xl tabular-nums' }, p.buy_ins ?? 0)]));
+    row.dataset.id = p.id;
+    return h('li', {}, row);
+  }));
 }
